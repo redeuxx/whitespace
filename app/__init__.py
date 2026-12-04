@@ -72,9 +72,24 @@ def create_app(config_class=Config):
             'site_description': SiteSetting.get('site_description', 'A simple, clean pastebin.'),
         }
 
+    # Container health probe. Registered on the app, not main_bp, so IP bans
+    # do not apply, and skipped by maintenance mode below.
+    @app.route('/healthz')
+    def healthz():
+        from sqlalchemy import text
+        try:
+            db.session.execute(text('SELECT 1'))
+        except Exception:
+            app.logger.exception('health check failed')
+            db.session.rollback()
+            return 'database unavailable', 503, {'Content-Type': 'text/plain'}
+        return 'ok', 200, {'Content-Type': 'text/plain'}
+
     # Maintenance mode middleware
     @app.before_request
     def check_maintenance():
+        if request.path == '/healthz':
+            return
         from .models import SiteSetting
         if SiteSetting.get('maintenance_mode', 'false') == 'true':
             from flask_login import current_user
