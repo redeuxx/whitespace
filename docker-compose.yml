@@ -1,8 +1,14 @@
 services:
   web:
-    # Built from this checkout by `docker compose up -d --build`.
+    # Built from this checkout. pull_policy: build rebuilds on every
+    # `docker compose up`, so `git pull && docker compose up -d` always runs
+    # the pulled code (unchanged layers come from the build cache).
     image: whitespace:latest
     build: .
+    pull_policy: build
+    depends_on:
+      fix-permissions:
+        condition: service_completed_successfully
     ports:
       # Loopback only: the app trusts X-Forwarded-For from one proxy, so it
       # must not be reachable except through that proxy.
@@ -32,11 +38,45 @@ services:
     cpus: 1.0
     pids_limit: 128
 
-    logging:
+    # Request and error logs go to stdout; cap what Docker keeps of them.
+    logging: &logging
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Runs before every start and exits. Images before v1.0.5 ran as root, so
+  # their volumes are owned by root and the app user cannot write to them.
+  # This hands them to the app user (uid 1000) so upgrades need no manual step.
+  # Only files with the wrong owner are touched (symlinks are not followed),
+  # and it never fails: on storage where root cannot chown (NFS root_squash,
+  # some CIFS mounts) it warns and the app's own writability check decides.
+  # Only CHOWN and DAC_READ_SEARCH (to reach every file) are granted, with no
+  # network and a read-only root filesystem.
+  fix-permissions:
+    image: whitespace:latest
+    pull_policy: never
+    user: root
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        find /app/uploads /app/instance \( ! -user app -o ! -group app \)
+        -exec chown -h app:app {} + ||
+        echo "warning: could not fix volume ownership" >&2; exit 0
+    volumes:
+      - uploads_data:/app/uploads
+      - db_data:/app/instance
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
 
 volumes:
   uploads_data:
