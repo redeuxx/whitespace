@@ -40,7 +40,7 @@ python -c "import secrets; print(secrets.token_hex(32))"
 ### 3. Build and start
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
 This will:
@@ -163,14 +163,77 @@ how to verify them.
 
 ## Changing the port
 
-The app listens on **8118** internally (set in `gunicorn.conf.py`). To use a different host port, edit `docker-compose.yml`:
+The app listens on **8118** internally (set in `gunicorn.conf.py`). To use a different host port, put it in `docker-compose.override.yml` (gitignored, so `git pull` never conflicts) rather than editing `docker-compose.yml`. `!override` replaces the port list instead of adding to it:
 
 ```yaml
-ports:
-  - "127.0.0.1:9000:8118"   # host:container
+services:
+  web:
+    ports: !override
+      - "127.0.0.1:9000:8118"   # host:container
 ```
 
+If you also use the proxy network from `docker-compose.proxy.yml`, put both in the same override file.
+
 Keep the `127.0.0.1:` prefix. The app takes the client IP from the last `X-Forwarded-For` entry, which only a reverse proxy should set. Your proxy must add or overwrite that header (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). Without it, clients can fake their IP and get around bans and rate limits.
+
+## Reverse proxy in a container
+
+The port is published on `127.0.0.1` only, so a reverse proxy running on the
+host (or in a container with host networking) works as is, but one running in
+its own container network (Nginx Proxy Manager, Traefik, Caddy, SWAG) cannot
+reach it. Put the app and the proxy on a network that only the two of them
+share:
+
+1. Create the network and attach the proxy to it:
+
+   ```sh
+   docker network create whitespace-proxy
+   ```
+
+   In the proxy's own compose file, add it as an external network so it
+   survives the proxy being recreated (add it to the service's existing
+   `networks:` list if it has one, keeping the entries already there):
+
+   ```yaml
+   services:
+     <proxy service>:
+       networks:
+         - default
+         - whitespace-proxy
+   networks:
+     whitespace-proxy:
+       external: true
+   ```
+
+   (`docker network connect whitespace-proxy <proxy container>` works too, but
+   is lost when that container is recreated.)
+2. Copy the example override and start the app:
+
+   ```sh
+   cp docker-compose.proxy.yml docker-compose.override.yml
+   docker compose up -d
+   ```
+
+3. In the proxy, forward the site to `http://whitespace:8118`. If Traefik
+   finds the app through Docker labels instead, also set the label
+   `traefik.docker.network=whitespace-proxy`, since the app is on two networks.
+
+Compose reads `docker-compose.override.yml` automatically, including in
+`scripts/deploy.sh`, and the file is gitignored, so updates leave it alone.
+
+Keep that network to the proxy and the app. The app trusts the last
+`X-Forwarded-For` entry (and `X-Forwarded-Proto` and `X-Forwarded-Host`), so
+any container that can reach it directly can fake its client IP and get around
+bans and rate limits. The container also answers to `web` on that network,
+which would collide with other apps reached as `web`. To join the proxy's
+existing network anyway, set `PROXY_NETWORK=<network name>` in `.env` (edit the
+file rather than appending with `echo`, which glues onto a last line without a
+newline) and accept that every container on it is trusted.
+
+Your proxy must append the client address to `X-Forwarded-For` or overwrite
+the header with it. Nginx Proxy Manager and SWAG append; Traefik and Caddy
+overwrite by default. Both work. Have it set `X-Forwarded-Proto` and
+`X-Forwarded-Host` too, so clients cannot pass their own values through.
 
 ## Using a production database
 

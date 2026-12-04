@@ -1,0 +1,28 @@
+# For a reverse proxy that runs in its own container (Nginx Proxy Manager,
+# Traefik, Caddy, SWAG, ...). The app's port is published on 127.0.0.1 only,
+# which a proxy container cannot reach, so this joins the app to a network it
+# shares with the proxy. Point the proxy at http://whitespace:8118.
+#
+#   docker network create whitespace-proxy    # then attach the proxy to it
+#   cp docker-compose.proxy.yml docker-compose.override.yml
+#   docker compose up -d
+#
+# Compose loads docker-compose.override.yml automatically (it is gitignored, so
+# git pull never touches it). PROXY_NETWORK in .env picks another network;
+# default: whitespace-proxy.
+#
+# Only the proxy should share that network with the app: the app trusts the
+# last X-Forwarded-For entry, so any container that can reach it directly can
+# fake its client IP. See docs/deploy-docker.md, "Reverse proxy in a container".
+services:
+  web:
+    networks:
+      default:
+      proxy:
+        aliases:
+          - whitespace
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-whitespace-proxy}

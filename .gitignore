@@ -43,3 +43,6 @@ node_modules/
 # Generated from uv.lock at build time; never commit it. Committing this file
 # makes Dependabot treat every transitive pin as a direct dependency.
 requirements.txt
+
+# Local compose overrides (see docker-compose.proxy.yml)
+docker-compose.override.yml

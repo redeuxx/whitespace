@@ -31,7 +31,7 @@ see [deploy-docker.md](deploy-docker.md).
 |------|---------|
 | `git pull && docker compose up -d` runs the pulled code | `pull_policy: build` rebuilds on every `up` (cached layers make it quick) |
 | Volumes writable by the app user, also after upgrades from root images | One-shot `fix-permissions` service that `web` waits for: chowns only wrongly owned files, never fails (warns instead), only `CHOWN` and `DAC_READ_SEARCH`, no network, read-only |
-| Not reachable except through the reverse proxy | `127.0.0.1:8118:8118` |
+| Not reachable except through the reverse proxy | `127.0.0.1:8118:8118`; a containerized proxy joins through `docker-compose.proxy.yml` (copied to the gitignored `docker-compose.override.yml`) on a network shared only with the proxy |
 | Read-only root filesystem | `read_only: true` |
 | Writable scratch space only where needed | `tmp_data` volume at `/tmp`. Werkzeug spools uploads over 500 KB there. It is disk-backed rather than tmpfs because a request can carry `MAX_FILE_SIZE_MB x MAX_ATTACHMENTS` (over 1 GB with large limits) per thread, which would otherwise have to fit in RAM. Spool files are unlinked on creation, so the volume stays empty. |
 | No Linux capabilities | `cap_drop: [ALL]` |
