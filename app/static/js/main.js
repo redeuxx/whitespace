@@ -46,7 +46,7 @@ function initWhitespace() {
         var _b;
         // textContent, read before highlighting: same text, no forced layout.
         const text = (_b = block.textContent) !== null && _b !== void 0 ? _b : '';
-        // ponytail: auto-detection runs every grammar (seconds on a 500 KB log),
+        // Auto-detection runs every grammar (seconds on a 500 KB log),
         // so big pastes the server could not classify render as plain text.
         if (text.length > 100000 && !/\blanguage-/.test(block.className)) {
             block.classList.add('language-plaintext');

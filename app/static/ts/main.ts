@@ -50,7 +50,7 @@ function initWhitespace(): void {
   document.querySelectorAll('pre code.hljs-target').forEach(block => {
     // textContent, read before highlighting: same text, no forced layout.
     const text = block.textContent ?? '';
-    // ponytail: auto-detection runs every grammar (seconds on a 500 KB log),
+    // Auto-detection runs every grammar (seconds on a 500 KB log),
     // so big pastes the server could not classify render as plain text.
     if (text.length > 100000 && !/\blanguage-/.test(block.className)) {
       block.classList.add('language-plaintext');

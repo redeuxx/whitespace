@@ -136,7 +136,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 _opener = build_opener(_NoRedirect)
 
-# ponytail: title fetches run on a 2-thread pool so a slow or slow-dripping
+# Title fetches run on a 2-thread pool so a slow or slow-dripping
 # site can stall at most these 2 threads, never a gunicorn request thread.
 # When both are stuck, new pastes just fall back to extract_title.
 _title_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='url-title')
@@ -220,7 +220,7 @@ def check_banned():
     except ValueError:
         return
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    # ponytail: scans every ban (~6 us each); add a cache if bans reach 10k+.
+    # Scans every ban (~6 us each); add a cache if bans reach 10k+.
     active, expired = [], []
     for ban in BannedIP.query.all():
         if ban.expires_at is not None and ban.expires_at.replace(tzinfo=None) <= now:
