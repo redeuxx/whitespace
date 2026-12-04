@@ -4,6 +4,7 @@
 !app/
 !migrations/
 !run.py
+!gunicorn.conf.py
 !entrypoint.sh
 !pyproject.toml
 !uv.lock

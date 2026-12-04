@@ -40,13 +40,13 @@ RUN --mount=from=uv,source=/uv,target=/bin/uv --mount=type=tmpfs,target=/tmp \
 # copied above) are not stored twice; .dockerignore keeps the context to these.
 COPY app app
 COPY migrations migrations
-COPY run.py entrypoint.sh LICENSE ./
+COPY run.py gunicorn.conf.py entrypoint.sh LICENSE ./
 
 # Code stays owned by root and read-only to the app. The unprivileged user
 # owns only the data directories. New named volumes inherit this ownership;
 # volumes created by older root images need a one-time chown (see
 # docs/deploy-docker.md).
-RUN python -m compileall -q app migrations run.py \
+RUN python -m compileall -q app migrations run.py gunicorn.conf.py \
  && chmod +x entrypoint.sh \
  && adduser -D -u 1000 app \
  && mkdir -p uploads instance \

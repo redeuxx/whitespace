@@ -82,10 +82,15 @@ python run.py
 **Production** (gunicorn, port 8118 - mirrors the Docker setup):
 
 ```sh
-gunicorn --bind 0.0.0.0:8118 --workers 2 run:app
+gunicorn run:app
 ```
 
-Change `--bind` to use a different host or port.
+Run it from the repo directory: gunicorn loads `gunicorn.conf.py` from there
+(port 8118, one worker, four threads, access log to stdout). Command-line flags
+override it; use `--bind` for a different host or port. Behind a reverse proxy
+on the same host, bind to loopback (`gunicorn --bind 127.0.0.1:8118 run:app`):
+the app trusts the proxy's `X-Forwarded-For`, so clients must not reach it
+directly. Keep one worker, since rate limits are counted in memory per worker.
 
 ## Keeping it running (Linux)
 
@@ -99,7 +104,7 @@ After=network.target
 [Service]
 WorkingDirectory=/path/to/whitespace
 EnvironmentFile=/path/to/whitespace/.env
-ExecStart=/path/to/whitespace/.venv/bin/gunicorn --bind 0.0.0.0:8118 --workers 2 run:app
+ExecStart=/path/to/whitespace/.venv/bin/gunicorn run:app
 Restart=on-failure
 User=www-data
 
