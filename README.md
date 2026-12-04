@@ -40,11 +40,10 @@ See [.env.example](.env.example) for all configuration options (file upload limi
 ```sh
 cd whitespace/
 git pull
-docker compose build --pull --no-cache
 docker compose up -d
 ```
 
-`--pull --no-cache` picks up base image and Alpine security updates that a cached build would skip.
+`up` rebuilds from the pulled code and fixes volume ownership on its own. On a server, `scripts/deploy.sh` does the same with a backup and a health check, and brings the previous version back if anything fails (see [Updating](docs/deploy-docker.md#updating)). Run `docker compose build --pull --no-cache && docker compose up -d` now and then to pick up base image and Alpine security updates.
 
 ## Running tests (local)
 

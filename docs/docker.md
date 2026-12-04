@@ -15,7 +15,7 @@ see [deploy-docker.md](deploy-docker.md).
 | No build tools in the final image | uv is bind-mounted from the `uv` stage only for `uv sync`, so it never ships. pip is uninstalled after the sync. |
 | Reproducible dependencies | `uv sync --frozen` from `uv.lock`. No `requirements.txt`. |
 | Cache-friendly layer order | Base, OS upgrade, `pyproject.toml` + `uv.lock`, dependency install, then app code. Editing code does not reinstall dependencies. |
-| Minimal build context | `.dockerignore` is an allowlist: everything is excluded and only `app/`, `migrations/`, `run.py`, `entrypoint.sh`, `pyproject.toml`, `uv.lock` and `LICENSE` are re-included. A new file in the repo stays out of the image unless it is added there on purpose. `.env` is never in the context. |
+| Minimal build context | `.dockerignore` is an allowlist: everything is excluded and only `app/`, `migrations/`, `run.py`, `gunicorn.conf.py`, `entrypoint.sh`, `pyproject.toml`, `uv.lock` and `LICENSE` are re-included. A new file in the repo stays out of the image unless it is added there on purpose. `.env` is never in the context. |
 | Copy only what runs | Explicit `COPY` lines, so nothing lands twice and tests, docs and tooling stay out. |
 | No secrets in layers | Configuration comes from `.env`, mounted read-only at runtime. Nothing secret is passed as `ARG` or `ENV`. |
 | Non-root | Runs as `app` (uid 1000). Code is owned by root and read-only to the app; `app` owns only `uploads/` and `instance/`. |
@@ -29,18 +29,39 @@ see [deploy-docker.md](deploy-docker.md).
 
 | Rule | Setting |
 |------|---------|
+| `git pull && docker compose up -d` runs the pulled code | `pull_policy: build` rebuilds on every `up` (cached layers make it quick) |
+| Volumes writable by the app user, also after upgrades from root images | One-shot `fix-permissions` service that `web` waits for: chowns only wrongly owned files, never fails (warns instead), only `CHOWN` and `DAC_READ_SEARCH`, no network, read-only |
 | Not reachable except through the reverse proxy | `127.0.0.1:8118:8118` |
 | Read-only root filesystem | `read_only: true` |
 | Writable scratch space only where needed | `tmp_data` volume at `/tmp`. Werkzeug spools uploads over 500 KB there. It is disk-backed rather than tmpfs because a request can carry `MAX_FILE_SIZE_MB x MAX_ATTACHMENTS` (over 1 GB with large limits) per thread, which would otherwise have to fit in RAM. Spool files are unlinked on creation, so the volume stays empty. |
 | No Linux capabilities | `cap_drop: [ALL]` |
 | No privilege escalation | `security_opt: [no-new-privileges:true]` |
 | Resource limits | `mem_limit: 1g`, `cpus: 1.0`, `pids_limit: 128` |
-| Bounded logs | `json-file`, `max-size: 10m`, `max-file: 3` |
+| Logging | Gunicorn access and error logs to stdout/stderr (`gunicorn.conf.py`), health probes skipped |
+| Bounded logs | `json-file`, `max-size: 10m`, `max-file: 3` on both services |
 | Persistent data in named volumes | `uploads_data`, `db_data` (`tmp_data` holds only in-flight upload spools) |
 | Restart on failure or reboot | `restart: unless-stopped` |
 
-Gunicorn runs with `--no-control-socket`, because its control socket needs a
-writable `$HOME`, and with `--worker-tmp-dir /dev/shm` for the heartbeat file.
+Gunicorn settings live in `gunicorn.conf.py`: the control socket is disabled
+because it needs a writable `$HOME`, and the heartbeat file is on `/dev/shm`.
+
+## Deploying
+
+Homelab updates are `git pull && docker compose up -d`. For a server, use
+`scripts/deploy.sh` (see [deploy-docker.md](deploy-docker.md#updating)): build
+while the old container serves, stop, back up, start, wait for healthy;
+restart the previous container if anything fails while the app is down, and
+roll back to the previous image and the backup if the new one never becomes
+healthy.
+
+After changing `scripts/deploy.sh`, run `scripts/test-deploy.sh` on a dev
+machine (needs `.env` and a free port 8118; it retags `whitespace:latest`). It
+injects failures and checks the app is running afterwards, on the original
+container where that applies: a failed build, a failed backup, closed stdout
+and stderr, a closed pipe, SIGTERM and SIGHUP to the process group, a second
+signal during recovery, a signal while the stop is still in progress, a new
+version that never becomes healthy (rollback and volume restore), and a first
+deploy over a stack started by the previous compose file.
 
 ## Checking a change
 
@@ -50,7 +71,7 @@ Build and start:
 docker compose build --pull --no-cache
 docker compose up -d
 docker compose ps          # STATUS should read "(healthy)" within about 30 s
-docker compose logs web    # no errors from gunicorn or the app
+docker compose logs web    # access lines, no errors from gunicorn or the app
 ```
 
 Check the hardening is applied:
@@ -73,9 +94,10 @@ docker history whitespace:latest
 docker run --rm --entrypoint ls whitespace:latest /app
 ```
 
-`/app` should hold only `app`, `migrations`, `run.py`, `entrypoint.sh`,
+`/app` should hold only `app`, `migrations`, `run.py`, `gunicorn.conf.py`, `entrypoint.sh`,
 `pyproject.toml`, `uv.lock`, `LICENSE`, `__pycache__` (bytecode for
-`run.py`) and the empty `uploads` and `instance` directories.
+`run.py` and `gunicorn.conf.py`) and the empty `uploads` and `instance`
+directories.
 
 ## Vulnerability scans
 

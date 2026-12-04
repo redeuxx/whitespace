@@ -45,8 +45,9 @@ docker compose up -d --build
 
 This will:
 - Build the image from the checkout
+- Make sure the data volumes are owned by the app user
 - Run database migrations automatically
-- Start gunicorn on port **8118** (one worker, four threads)
+- Start gunicorn on port **8118** (one worker, four threads, settings in `gunicorn.conf.py`)
 - Report container health from `/healthz` (`docker compose ps` shows `healthy`)
 - Persist uploads and the SQLite database in named Docker volumes
 
@@ -60,12 +61,49 @@ The admin panel is at [http://localhost:8118/admin](http://localhost:8118/admin)
 
 | Task | Command |
 |------|---------|
-| View logs | `docker compose logs -f` |
+| View logs | `docker compose logs -f web` |
 | Check health | `docker compose ps` (look for `healthy`) |
 | Stop | `docker compose down` |
 | Restart | `docker compose restart` |
-| Deploy a new build | `git pull && docker compose build --pull --no-cache && docker compose up -d` |
-| Roll back to a known commit | `git checkout <sha>` then `docker compose up -d --build` |
+| Update | `git pull && docker compose up -d` (rebuilds automatically) |
+| Update with a backup and health check | `git pull && scripts/deploy.sh` |
+| Pick up base image and Alpine security fixes | `docker compose build --pull --no-cache && docker compose up -d` |
+| Roll back to a known commit | `git checkout <sha>` then `docker compose up -d` |
+
+## Updating
+
+`git pull && docker compose up -d` is all an update needs. The compose file
+sets `pull_policy: build`, so `up` rebuilds the image from the pulled code
+(unchanged layers come from the build cache), and the `fix-permissions`
+service fixes volume ownership before the app starts. Migrations run on start.
+
+`scripts/deploy.sh` does the same with more safety, and is what to use on a
+server you care about:
+
+1. Builds the new image while the old container keeps serving, and keeps the
+   old image as `whitespace:previous`.
+2. Checks `$BACKUP_ROOT` (default `$HOME`) has room, stops the app, and backs
+   up the volumes and `.env` to `whitespace-backup-YYYYMMDD-HHMMSS/` there
+   (mode 600). The archive is checked to hold every file in the volumes.
+3. Starts the new container and waits until it reports healthy
+   (`HEALTH_TIMEOUT`, default 120 seconds).
+
+If anything fails while the app is stopped (an error, Ctrl-C, a dropped SSH
+session, a closed output pipe), the previous container is started again. If
+the script is interrupted after the new container started, it still finishes
+the health check and keeps the new version if it is healthy. If the new
+container does not become healthy, the volumes are restored from the backup
+(in case a migration ran) and the previous image is started again; anything
+written while the new version ran is discarded. The checkout still points at
+the failed commit after a rollback, so fix it or `git checkout` the previous
+commit before the next `docker compose up`, which would rebuild it.
+Only one deploy runs at a time. Each run is recorded in
+`$BACKUP_ROOT/whitespace-deploy.log` (last 1000 lines kept). Old backups are
+not removed; prune them yourself.
+
+The build cache keeps the Alpine package layer until the base image changes.
+Run the `--pull --no-cache` build from the table now and then to pick up OS
+security fixes in between.
 
 ## Data persistence
 
@@ -86,15 +124,29 @@ docker compose cp web:/app/instance/whitespace.db ./whitespace.db.bak
 
 ### Upgrading from a root image
 
-The container runs as user `app` (uid 1000). Volumes created by older images
-that ran as root are owned by root, so the app cannot write to them. Fix the
-ownership once, then rebuild:
+The container runs as user `app` (uid 1000). Volumes created by images before
+v1.0.5 ran as root and are owned by root. The `fix-permissions` service in
+`docker-compose.yml` hands them to the app user before every start, so no
+manual step is needed. If you run the image without this compose file, run the
+same thing once before starting the app:
 
 ```sh
-docker compose build
-docker compose down
-docker compose run --rm --user root --entrypoint chown web -R app:app /app/uploads /app/instance
-docker compose up -d
+docker run --rm --user root --cap-drop ALL --cap-add CHOWN --cap-add DAC_READ_SEARCH \
+  -v <uploads volume>:/app/uploads -v <db volume>:/app/instance \
+  --entrypoint chown whitespace:latest -R app:app /app/uploads /app/instance
+```
+
+## Logs
+
+Gunicorn writes one access line per request (time, client IP, the full
+`X-Forwarded-For` chain, request, status, size, duration, user agent) and its errors to the container
+output. Health probes to `/healthz` are not logged. Docker keeps at most three
+10 MB log files per container (`logging` in `docker-compose.yml`), so logs
+cannot fill the disk.
+
+```sh
+docker compose logs -f web          # follow
+docker compose logs --since 1h web  # last hour
 ```
 
 ## Container hardening
@@ -111,7 +163,7 @@ how to verify them.
 
 ## Changing the port
 
-The app listens on **8118** internally (set in `entrypoint.sh`). To use a different host port, edit `docker-compose.yml`:
+The app listens on **8118** internally (set in `gunicorn.conf.py`). To use a different host port, edit `docker-compose.yml`:
 
 ```yaml
 ports:
