@@ -1,4 +1,14 @@
-FROM python:3.14-alpine
+# Both images are pinned by tag and digest so the base and uv layers do not
+# drift between builds; apk upgrade below still pulls current OS fixes.
+# Dependabot (docker ecosystem) proposes updates for both.
+FROM ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 AS uv
+
+FROM python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+
+LABEL org.opencontainers.image.title="whitespace" \
+      org.opencontainers.image.description="Self-hosted pastebin built with Flask" \
+      org.opencontainers.image.source="https://github.com/redeuxx/whitespace" \
+      org.opencontainers.image.licenses="MIT"
 
 # Pull OS security fixes released after the base image was built.
 RUN apk upgrade --no-cache
@@ -10,7 +20,8 @@ WORKDIR /app
 # because Dependabot treated every pin in it as an explicitly declared
 # dependency and edited it without touching the lock.
 #
-# uv is mounted from Astral's image only for this step, so it never ships.
+# uv is mounted from the uv stage only for this step, so it never ships, and
+# /tmp is a throwaway tmpfs so uv's lock files do not end up in the image.
 # It syncs the lock straight into the system Python. pip is removed: nothing
 # uses it at runtime, and its vendored urllib3, msgpack and setuptools carry
 # CVEs that scanners flag. uv sync leaves pip alone, so uninstall it here.
@@ -18,27 +29,36 @@ WORKDIR /app
 # files, so without this every start recompiles everything in memory.
 ENV UV_PROJECT_ENVIRONMENT=/usr/local UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1
 COPY pyproject.toml uv.lock ./
-RUN --mount=from=ghcr.io/astral-sh/uv:0.13.6,source=/uv,target=/bin/uv \
+RUN --mount=from=uv,source=/uv,target=/bin/uv --mount=type=tmpfs,target=/tmp \
     uv sync --frozen --no-dev --no-install-project --no-cache \
  && python -m pip uninstall -y -q pip
 
-# Copy application code
-COPY . .
+# Copy application code. Listed explicitly so pyproject.toml and uv.lock (already
+# copied above) are not stored twice; .dockerignore keeps the context to these.
+COPY app app
+COPY migrations migrations
+COPY run.py entrypoint.sh LICENSE ./
 
-# Run as an unprivileged user that owns only the data directories. New named
-# volumes inherit this ownership; volumes created by older root images need a
-# one-time chown (see docs/deploy-docker.md).
-RUN python -m compileall -q app  && adduser -D -u 1000 app \
+# Code stays owned by root and read-only to the app. The unprivileged user
+# owns only the data directories. New named volumes inherit this ownership;
+# volumes created by older root images need a one-time chown (see
+# docs/deploy-docker.md).
+RUN python -m compileall -q app migrations run.py \
+ && chmod +x entrypoint.sh \
+ && adduser -D -u 1000 app \
  && mkdir -p uploads instance \
  && chown app:app uploads instance
 
 # flask db upgrade needs this to locate the app
 ENV FLASK_APP=run.py
 
-RUN chmod +x entrypoint.sh
-
 USER app
 
 EXPOSE 8118
+
+# /healthz checks the database and ignores maintenance mode and IP bans.
+# busybox wget ships with Alpine, so no extra package is needed.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:8118/healthz || exit 1
 
 CMD ["./entrypoint.sh"]

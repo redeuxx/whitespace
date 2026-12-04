@@ -1,16 +1,17 @@
-.venv/
-venv/
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.env
-*.db
-*.sqlite3
-uploads/
-instance/
-.git/
-.gitignore
-.vscode/
-.idea/
-*.egg-info/
+# Allowlist: ignore everything, then re-include only what the image needs at
+# runtime. New files in the repo stay out of the build context by default.
+*
+!app/
+!migrations/
+!run.py
+!entrypoint.sh
+!pyproject.toml
+!uv.lock
+!LICENSE
+
+# Never ship these, even from inside an allowed directory.
+**/__pycache__/
+**/*.py[cod]
+**/.DS_Store
+**/Thumbs.db
+app/static/ts/
