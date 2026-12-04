@@ -47,6 +47,7 @@ This will:
 - Build the image from the checkout
 - Run database migrations automatically
 - Start gunicorn on port **8118** (one worker, four threads)
+- Report container health from `/healthz` (`docker compose ps` shows `healthy`)
 - Persist uploads and the SQLite database in named Docker volumes
 
 ### 4. Access the app
@@ -60,6 +61,7 @@ The admin panel is at [http://localhost:8118/admin](http://localhost:8118/admin)
 | Task | Command |
 |------|---------|
 | View logs | `docker compose logs -f` |
+| Check health | `docker compose ps` (look for `healthy`) |
 | Stop | `docker compose down` |
 | Restart | `docker compose restart` |
 | Deploy a new build | `git pull && docker compose build --pull --no-cache && docker compose up -d` |
@@ -67,12 +69,14 @@ The admin panel is at [http://localhost:8118/admin](http://localhost:8118/admin)
 
 ## Data persistence
 
-Two named volumes keep your data across container restarts and rebuilds:
+Three named volumes are used. `uploads_data` and `db_data` keep your data across
+container restarts and rebuilds:
 
 | Volume | Contents |
 |--------|----------|
 | `uploads_data` | Uploaded file attachments |
 | `db_data` | SQLite database (`instance/whitespace.db`) |
+| `tmp_data` | Upload spool files while a request is in flight (stays empty, no backup needed) |
 
 To back up the database:
 
@@ -92,6 +96,18 @@ docker compose down
 docker compose run --rm --user root --entrypoint chown web -R app:app /app/uploads /app/instance
 docker compose up -d
 ```
+
+## Container hardening
+
+`docker-compose.yml` runs the container with a read-only root filesystem, no
+Linux capabilities, `no-new-privileges`, memory, CPU and process limits, and
+log rotation. The only writable paths are the data volumes and a third volume,
+`tmp_data`, mounted at `/tmp`, where uploads over 500 KB are buffered while a
+request is handled. It is disk-backed, so raising `MAX_FILE_SIZE_MB` needs free
+disk space, not more memory.
+
+See [docker.md](docker.md) for the full list of image and runtime rules and
+how to verify them.
 
 ## Changing the port
 

@@ -16,6 +16,7 @@ A self-hosted pastebin built with Flask. Supports syntax highlighting, file atta
 ## Deployment
 
 - [Docker](docs/deploy-docker.md)
+- [Docker reference: image and runtime rules](docs/docker.md)
 - [Standalone](docs/deploy-standalone.md)
 
 ## Quick start (Docker)
