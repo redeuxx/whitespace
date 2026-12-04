@@ -11,8 +11,34 @@ services:
       - uploads_data:/app/uploads
       - db_data:/app/instance
       - ./.env:/app/.env:ro
+      - tmp_data:/tmp
     restart: unless-stopped
+
+    # Least privilege: the app binds a high port as uid 1000 and needs no
+    # Linux capabilities, no setuid escalation and no writes outside its
+    # volumes. /tmp is where Werkzeug spools uploads over 500 KB. It is a
+    # disk-backed volume rather than tmpfs, so a large MAX_FILE_SIZE_MB does
+    # not need matching RAM. Spool files are unlinked on creation, so nothing
+    # accumulates there. Unlike tmpfs it cannot be mounted noexec; the data
+    # volumes never could be either.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    # One gunicorn worker idles around 100 MB; uploads spool to /tmp on disk.
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 128
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   uploads_data:
   db_data:
+  tmp_data:
