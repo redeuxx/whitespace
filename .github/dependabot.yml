@@ -19,9 +19,11 @@ updates:
       interval: "weekly"
 
   # Base and uv images in the Dockerfile are pinned by tag and digest; this
-  # proposes the bumps so the pins do not go stale. It keeps the tag suffix
-  # (-alpine3.24), so moving to a new Alpine release is a manual bump, and
-  # Python minor upgrades (3.15) are left to a deliberate change.
+  # proposes the bumps so the pins do not go stale. It keeps the tag suffix,
+  # so python stays on -alpine and follows the image's default Alpine release
+  # (an Alpine upgrade can arrive in a Python patch PR or in a digest-only PR
+  # for the same tag). Python minor upgrades (3.15) are left to a deliberate
+  # change.
   - package-ecosystem: "docker"
     directory: "/"
     schedule:

@@ -9,8 +9,8 @@ see [deploy-docker.md](deploy-docker.md).
 
 | Rule | How it is met here |
 |------|--------------------|
-| Pin every image by tag and digest | `python:<x.y.z>-alpine<ver>@sha256:...` and `ghcr.io/astral-sh/uv:<ver>@sha256:...`. Dependabot (`docker` ecosystem) proposes the bumps. Never use `latest` or a floating minor tag. |
-| Small base | Alpine (`python:<x.y.z>-alpine<ver>`). Base layers are immutable, so deleting files from them in a later layer does not shrink the image. Choose a smaller base instead. |
+| Pin every image by tag and digest | `python:<x.y.z>-alpine@sha256:...` and `ghcr.io/astral-sh/uv:<ver>@sha256:...`. Dependabot (`docker` ecosystem) proposes the bumps. The digest is the actual pin: `-alpine` floats across Alpine releases, so never drop the digest. Never use `latest` or a floating minor tag. |
+| Small base | Alpine (`python:<x.y.z>-alpine`). Base layers are immutable, so deleting files from them in a later layer does not shrink the image. Choose a smaller base instead. |
 | Pick up OS fixes | `apk upgrade --no-cache` right after `FROM`. |
 | No build tools in the final image | uv is bind-mounted from the `uv` stage only for `uv sync`, so it never ships. pip is uninstalled after the sync. |
 | Reproducible dependencies | `uv sync --frozen` from `uv.lock`. No `requirements.txt`. |
@@ -101,14 +101,20 @@ the source tree. Before a release, refresh both databases first (`trivy clean
 
 ## Updating pinned images
 
-Dependabot opens the pull requests for new patch releases. It keeps the tag
-suffix, so a new Alpine release (`-alpine3.24` to `-alpine3.25`) and a new
-Python minor version are manual bumps. Check for them when Dependabot goes
-quiet or a scanner exception waits on a newer Python. To bump by hand, look
-up the new digest and replace both the tag and the digest in the `FROM` line:
+Dependabot opens the pull requests for new patch releases. It only proposes
+tags with the same suffix as the current one, which is why the base tag is
+`-alpine` and not `-alpine3.24`: a pinned Alpine release would stop getting
+updates once the Python images drop it. With `-alpine`, any python PR,
+including a digest-only one that keeps the tag, can move to a newer default
+Alpine release, so build and scan every python digest change locally before
+merging (there is no CI). Python minor versions (3.15) are
+ignored in `.github/dependabot.yml` and bumped by hand.
+
+To bump by hand, look up the new digest and replace both the tag and the
+digest in the `FROM` line:
 
 ```sh
-docker buildx imagetools inspect python:3.14-alpine | head -3
+docker buildx imagetools inspect python:<x.y.z>-alpine | head -3
 docker buildx imagetools inspect ghcr.io/astral-sh/uv:<version> | head -3
 ```
 

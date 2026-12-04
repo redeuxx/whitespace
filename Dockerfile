@@ -3,7 +3,10 @@
 # Dependabot (docker ecosystem) proposes updates for both.
 FROM ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 AS uv
 
-FROM python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+# The Alpine release is left unversioned (-alpine, not -alpine3.24): Dependabot
+# keeps a tag's suffix, so this way its Python patch bumps also follow the
+# Python image's default Alpine instead of stalling on an old one.
+FROM python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
 
 LABEL org.opencontainers.image.title="whitespace" \
       org.opencontainers.image.description="Self-hosted pastebin built with Flask" \
