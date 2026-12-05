@@ -1,7 +1,7 @@
 # Both images are pinned by tag and digest so the base and uv layers do not
 # drift between builds; apk upgrade below still pulls current OS fixes.
 # Dependabot (docker ecosystem) proposes updates for both.
-FROM ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 
 # The Alpine release is left unversioned (-alpine, not -alpine3.24): Dependabot
 # keeps a tag's suffix, so this way its Python patch bumps also follow the
