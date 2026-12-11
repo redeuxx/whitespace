@@ -3,10 +3,14 @@
 # Dependabot (docker ecosystem) proposes updates for both.
 FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 
-# The Alpine release is left unversioned (-alpine, not -alpine3.24): Dependabot
-# keeps a tag's suffix, so this way its Python patch bumps also follow the
-# Python image's default Alpine instead of stalling on an old one.
-FROM python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+# The Alpine release is normally left unversioned (-alpine, not -alpine3.24):
+# Dependabot keeps a tag's suffix, so this way its Python patch bumps also
+# follow the Python image's default Alpine instead of stalling on an old one.
+# Temporarily pinned to -alpine3.24: plain -alpine is Alpine 3.25, whose
+# busybox 1.38.0-r9 has unfixed HIGH CVEs (CVE-2026-38753, CVE-2026-38754,
+# CVE-2026-38755). Go back to plain -alpine once Alpine 3.25 ships a fixed
+# busybox, since Dependabot will not move off the 3.24 suffix by itself.
+FROM python:3.14.11-alpine3.24@sha256:2d0309daffb6d14e73222257fdbe8f2d8ab0bd992921aebbecbec0ad23d4423b
 
 LABEL org.opencontainers.image.title="whitespace" \
       org.opencontainers.image.description="Self-hosted pastebin built with Flask" \

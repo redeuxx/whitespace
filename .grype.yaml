@@ -9,13 +9,6 @@ exclude:
   - ./tests/uploads_test/**
 ignore:
   # Trivy does not flag these, so they have no .trivyignore counterpart.
-  # Only 3.14.10 affected, and only with OpenSSL in FIPS mode, which Alpine's
-  # OpenSSL is not. Drop once the Dockerfile pin moves to 3.14.11.
-  # re-checked 2026-12-03: no 3.14.11 Alpine image published yet.
-  # expires 2027-01-15
-  - vulnerability: CVE-2026-119170
-    package:
-      name: python
   # SQLite CLI .recover command injection. The image ships only the library,
   # not the sqlite3 CLI. No fixed Alpine package yet.
   # re-checked 2026-12-11: still unfixed in sqlite-libs 3.54.1-r0, no sqlite3
