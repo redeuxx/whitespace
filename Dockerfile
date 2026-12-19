@@ -10,7 +10,7 @@ FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38
 # busybox 1.38.0-r9 has unfixed HIGH CVEs (CVE-2026-38753, CVE-2026-38754,
 # CVE-2026-38755). Go back to plain -alpine once Alpine 3.25 ships a fixed
 # busybox, since Dependabot will not move off the 3.24 suffix by itself.
-FROM python:3.14.11-alpine3.24@sha256:2d0309daffb6d14e73222257fdbe8f2d8ab0bd992921aebbecbec0ad23d4423b
+FROM python:3.14.11-alpine3.24@sha256:648478d95d4e8bc6962522ad90027fbef3ffce2cfe17f964138dfab8f2c5b6c7
 
 LABEL org.opencontainers.image.title="whitespace" \
       org.opencontainers.image.description="Self-hosted pastebin built with Flask" \
