@@ -41,6 +41,10 @@ class Config:
     RATE_LIMIT_PASTE = os.environ.get('RATE_LIMIT_PASTE', '20 per hour')
     RATE_LIMIT_SEARCH = os.environ.get('RATE_LIMIT_SEARCH', '60 per hour')
 
+    # Failed admin logins and failed paste passwords, counted separately.
+    RATE_LIMIT_LOGIN = os.environ.get('RATE_LIMIT_LOGIN', '20 per hour')
+
     PASTES_PER_PAGE = int(os.environ.get('PASTES_PER_PAGE', '20'))
 
+    SESSION_COOKIE_SAMESITE = 'Lax'
     WTF_CSRF_ENABLED = True

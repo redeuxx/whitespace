@@ -2,7 +2,8 @@ import os
 import tomllib
 from pathlib import Path
 
-from flask import Flask, render_template, request
+from flask import Flask, g, render_template, request
+from flask.sessions import SecureCookieSessionInterface
 
 def _read_version():
     pyproject = Path(__file__).parent.parent / "pyproject.toml"
@@ -16,10 +17,29 @@ from .config import Config
 from .extensions import csrf, db, limiter, login_manager, migrate
 
 
+# Values published in this repo: anyone can forge a session signed with them.
+_PUBLISHED_SECRET_KEYS = {
+    'dev-secret-key-change-me', 'change-me-to-a-long-random-string', '<long-random-string>',
+}
+
+
+class SessionInterface(SecureCookieSessionInterface):
+    """Marks the cookie Secure on HTTPS requests, so plain-HTTP installs still work."""
+
+    def get_cookie_secure(self, app):
+        return request.is_secure or super().get_cookie_secure(app)
+
+
 def create_app(config_class=Config):
     app = Flask(__name__)
+    app.session_interface = SessionInterface()
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.config.from_object(config_class)
+    if not app.config['SECRET_KEY'] or app.config['SECRET_KEY'] in _PUBLISHED_SECRET_KEYS:
+        app.logger.warning(
+            'SECRET_KEY is empty (logins fail) or a published placeholder (anyone can forge '
+            'a session). Set a long random value in .env. Existing password-protected pastes '
+            'are encrypted with the old value and cannot be opened after the change.')
 
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
@@ -97,6 +117,17 @@ def create_app(config_class=Config):
                 if not request.path.startswith('/admin'):
                     return render_template('maintenance.html'), 503
 
+    @app.after_request
+    def set_security_headers(response):
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        # SAMEORIGIN, not DENY: the PDF viewer is an iframe on the paste page.
+        response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+        # Paste URLs are the only secret of an unlisted paste.
+        response.headers.setdefault('Referrer-Policy', 'same-origin')
+        if g.get('no_store') or request.blueprint == 'admin':
+            response.headers['Cache-Control'] = 'no-store'
+        return response
+
     # Custom error pages
     @app.errorhandler(403)
     def forbidden(e):
@@ -117,8 +148,11 @@ def create_app(config_class=Config):
         from flask_limiter.util import get_remote_address
         from datetime import timedelta
 
+        # Only paste spam bans. Any other site can make a visitor's browser send
+        # GETs to /search (image tags), and mistyped passwords must not lock the
+        # admin out of the page that lifts bans.
         ip = get_remote_address()
-        if ip:
+        if ip and request.endpoint == 'main.new_paste':
             existing = BannedIP.query.filter_by(ip_address=ip).first()
             if not existing:
                 expires_at = utcnow() + timedelta(days=1)

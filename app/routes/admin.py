@@ -1,18 +1,20 @@
+import hashlib
+import hmac
 import ipaddress
+import re
 import tomllib
 import urllib.error
-import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from flask import (
-    Blueprint, current_app, flash, redirect,
+    Blueprint, current_app, flash, g, redirect,
     render_template, request, url_for,
 )
-from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
+from flask_login import UserMixin, current_user, login_required, login_user, logout_user
 
-from ..extensions import db, login_manager
-from ..models import Attachment, BannedIP, Paste, SiteSetting
+from ..extensions import db, limiter, login_manager
+from ..models import BannedIP, Paste, SiteSetting
 from ..utils import EXPIRY_OPTIONS, check_banned, remove_attachment_files, time_ago, time_until
 
 admin_bp = Blueprint('admin', __name__)
@@ -20,16 +22,24 @@ admin_bp = Blueprint('admin', __name__)
 
 # ADMIN USER
 
-class AdminUser(UserMixin):
-    id = 'admin'
+def _admin_id():
+    """Session id tied to the credentials, so changing them ends old sessions."""
+    config = current_app.config
+    return hmac.new(
+        config['SECRET_KEY'].encode(),
+        f"admin-session\0{config['ADMIN_USERNAME']}\0{config['ADMIN_PASSWORD']}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
 
+
+class AdminUser(UserMixin):
     def get_id(self):
-        return 'admin'
+        return _admin_id()
 
 
 @login_manager.user_loader
 def load_user(user_id):
-    if user_id == 'admin':
+    if hmac.compare_digest(user_id.encode(), _admin_id().encode()):
         return AdminUser()
     return None
 
@@ -53,6 +63,8 @@ def inject_globals():
 # LOGIN / LOGOUT
 
 @admin_bp.route('/login', methods=['GET', 'POST'])
+@limiter.limit(lambda: current_app.config['RATE_LIMIT_LOGIN'], methods=['POST'],
+               deduct_when=lambda response: g.get('password_failed', False))
 def login():
     if current_user.is_authenticated:
         return redirect(url_for('admin.dashboard'))
@@ -60,15 +72,20 @@ def login():
     if request.method == 'POST':
         username = request.form.get('username', '')
         password = request.form.get('password', '')
-        if (username == current_app.config['ADMIN_USERNAME'] and
-                password == current_app.config['ADMIN_PASSWORD']):
+        # Compare both in constant time, without short-circuiting.
+        user_ok = hmac.compare_digest(
+            username.encode(), current_app.config['ADMIN_USERNAME'].encode())
+        password_ok = hmac.compare_digest(
+            password.encode(), current_app.config['ADMIN_PASSWORD'].encode())
+        if user_ok and password_ok:
             login_user(AdminUser(), remember=False)
             next_page = request.args.get('next', '')
-            next_page = next_page.replace('\\', '')
-            parsed = urllib.parse.urlparse(next_page)
-            if not parsed.netloc and not parsed.scheme:
-                return redirect(next_page or url_for('admin.dashboard'))
+            # Local paths only. Browsers read //host, ///host and /\host as
+            # another site, and drop control characters such as tabs first.
+            if re.fullmatch(r'/(?![/\\])[^\x00-\x20\\]*', next_page):
+                return redirect(next_page)
             return redirect(url_for('admin.dashboard'))
+        g.password_failed = True
         flash('Invalid credentials.', 'danger')
 
     return render_template('admin/login.html')

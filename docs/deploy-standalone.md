@@ -45,7 +45,6 @@ Edit `.env` at minimum:
 
 ```env
 SECRET_KEY=<long-random-string>
-FLASK_ENV=production
 ADMIN_USERNAME=<your-admin-username>
 ADMIN_PASSWORD=<your-admin-password>
 ```
@@ -131,7 +130,7 @@ server {
     listen 80;
     server_name example.com;
 
-    client_max_body_size 50M;
+    client_max_body_size 101M;  # MAX_FILE_SIZE_MB x MAX_ATTACHMENTS + 1
 
     location / {
         proxy_pass http://127.0.0.1:8118;
@@ -139,6 +138,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
     }
 }
 ```
@@ -157,14 +157,14 @@ All options are set via `.env`:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SECRET_KEY` | - | **Required.** Flask session signing key |
-| `FLASK_ENV` | `development` | Set to `production` for production |
+| `SECRET_KEY` | - | **Required.** Signs sessions and is part of the key for password-protected pastes, so changing it makes existing ones unreadable |
 | `DATABASE_URL` | `sqlite:///whitespace.db` | SQLAlchemy connection string |
 | `ADMIN_USERNAME` | `admin` | Admin panel username |
 | `ADMIN_PASSWORD` | `changeme` | Admin panel password |
 | `UPLOAD_FOLDER` | `uploads` | Path for file attachments |
 | `MAX_FILE_SIZE_MB` | `10` | Max upload size per file |
 | `MAX_ATTACHMENTS` | `10` | Max attachments per paste |
-| `RATE_LIMIT_PASTE` | `20 per hour` | Paste creation rate limit |
+| `RATE_LIMIT_PASTE` | `20 per hour` | Paste creation rate limit. Going over it bans the IP for a day |
 | `RATE_LIMIT_SEARCH` | `60 per hour` | Search rate limit |
+| `RATE_LIMIT_LOGIN` | `20 per hour` | Limit on wrong admin logins and wrong paste passwords, per IP |
 | `PASTES_PER_PAGE` | `20` | Pagination page size |

@@ -2,7 +2,7 @@ import os
 from datetime import datetime, timezone
 
 from flask import (
-    Blueprint, abort, current_app, flash, make_response,
+    Blueprint, Response, abort, current_app, flash, g, make_response,
     redirect, render_template, request, send_from_directory,
     session, url_for,
 )
@@ -28,9 +28,9 @@ main_bp.before_request(check_banned)
 def inject_globals():
     from app import __version__
     return {
+        'public_listing_enabled': SiteSetting.get('public_listing_enabled', 'true') == 'true',
         'site_name': SiteSetting.get('site_name', 'Whitespace'),
         'site_description': SiteSetting.get('site_description', 'A simple, clean pastebin.'),
-        'public_listing_enabled': SiteSetting.get('public_listing_enabled', 'true') == 'true',
         'time_ago': time_ago,
         'time_until': time_until,
         'max_attachments': current_app.config['MAX_ATTACHMENTS'],
@@ -89,7 +89,7 @@ def new_paste():
         title = request.form.get('title', '').strip()
         language = request.form.get('language', '').strip()
         is_private = request.form.get('visibility') == 'private'
-        password = request.form.get('password', '').strip()
+        password = request.form.get('password', '')
         expiry_str = request.form.get('expiry', 'never')
 
         if not title and not password:
@@ -104,11 +104,14 @@ def new_paste():
         expires_at, burn_after_read = parse_expiry(expiry_str)
         password_hash = generate_password_hash(password) if password else None
 
+        is_url = is_single_url(content)
         slug = generate_slug()
         if password:
             content = encrypt_content(content, password, slug, current_app.config['SECRET_KEY'])
 
         parent_slug = request.form.get('parent_slug', '').strip() or None
+        if parent_slug and not Paste.query.filter_by(slug=parent_slug).first():
+            parent_slug = None
 
         paste = Paste(
             slug=slug,
@@ -125,15 +128,17 @@ def new_paste():
         db.session.add(paste)
         db.session.flush()  # get paste.id before saving attachments
 
-        files = request.files.getlist('attachments')
+        files = [f for f in request.files.getlist('attachments') if f and f.filename]
+        if files and burn_after_read:
+            # The one view deletes the files before its links could be used.
+            flash('Attachments cannot be used with "Burn after reading" and were skipped.', 'warning')
+            files = []
         max_att = current_app.config['MAX_ATTACHMENTS']
         max_size = current_app.config['MAX_FILE_SIZE']
         upload_folder = current_app.config['UPLOAD_FOLDER']
         saved = 0
 
         for f in files:
-            if not f or not f.filename:
-                continue
             if saved >= max_att:
                 flash(f'Maximum {max_att} attachments allowed. Some files were skipped.', 'warning')
                 break
@@ -158,209 +163,216 @@ def new_paste():
 
         db.session.commit()
 
-        if password:
-            paste_passwords = session.get('paste_passwords', {})
-            paste_passwords[paste.slug] = password
-            session['paste_passwords'] = paste_passwords
-            session.modified = True
-
-        # Give the creator a one-time session token so their redirect view doesn't burn the paste
+        # One-time tokens for the redirect below: the creator's first view does
+        # not burn the paste, and does not auto-redirect a URL paste.
         if burn_after_read:
-            previews = session.get('burn_previews', [])
-            previews.append(paste.slug)
-            session['burn_previews'] = previews
-            session.modified = True
-
-        if is_single_url(content):
-            creator_views = session.get('url_creator_views', [])
-            creator_views.append(paste.slug)
-            session['url_creator_views'] = creator_views
-            session.modified = True
+            _remember('burn_previews', paste.slug)
+        if is_url:
+            _remember('url_creator_views', paste.slug)
         return redirect(url_for('main.view_paste', slug=paste.slug))
 
     return render_template('new_paste.html', expiry_options=EXPIRY_OPTIONS,
                            languages=HLJS_LANGUAGES, form={})
 
 
-# VIEW PASTE
+# PASTE ACCESS
 
-@main_bp.route('/p/<slug>', methods=['GET', 'POST'])
-def view_paste(slug):
+def _remember(key, slug, limit=20):
+    """Append a slug to a session list. Bounded: browsers drop cookies over 4 KB."""
+    session[key] = (session.get(key, []) + [slug])[-limit:]
+
+
+def _forget(key, slug):
+    """Remove a slug from a session list. Returns whether it was there."""
+    slugs = session.get(key, [])
+    if slug not in slugs:
+        return False
+    session[key] = [s for s in slugs if s != slug]
+    return True
+
+
+def _paste_passwords():
+    """Passwords of the pastes this session unlocked, by slug, oldest first."""
+    # Stored as pairs: the session's JSON sorts dict keys, which loses the order.
+    return dict(session.get('paste_passwords', []))
+
+
+def _get_live_paste(slug):
+    """Return the paste, or 404. An expired one is deleted and gives 410."""
     paste = Paste.query.filter_by(slug=slug).first_or_404()
-
     if paste.is_expired:
         stored = [a.stored_filename for a in paste.attachments]
         db.session.delete(paste)
         db.session.commit()
         remove_attachment_files(stored, current_app.config['UPLOAD_FOLDER'])
         abort(410)
+    if paste.is_password_protected or paste.burn_after_read:
+        g.no_store = True
+    return paste
 
-    # Password check
-    unlocked = slug in session.get('unlocked_pastes', [])
-    if paste.is_password_protected and not unlocked:
+
+def _is_unlocked(paste):
+    return not paste.is_password_protected or paste.slug in _paste_passwords()
+
+
+def _read_content(paste):
+    """Return the plaintext, or None if the remembered password does not decrypt it.
+
+    Never assign it to paste.content: the ORM would flush the plaintext back to
+    the database on the next commit.
+    """
+    if not paste.is_password_protected:
+        return paste.content
+    password = _paste_passwords().get(paste.slug, '')
+    try:
+        return decrypt_content(paste.content, password, paste.slug, current_app.config['SECRET_KEY'])
+    except Exception:
+        return None
+
+
+def _claim_burn(paste):
+    """Delete a burn-after-read paste without committing, or 410 if another reader won.
+
+    The first DELETE takes SQLite's write lock until commit, so a concurrent reader
+    waits here, then deletes 0 rows instead of getting a second copy. Returns
+    the attachment files for _finish_burn, or None if there is nothing to burn.
+    HEAD never burns: it returns no content, so it is not a read.
+    """
+    if not paste.burn_after_read or request.method == 'HEAD':
+        return None
+    stored = [a.stored_filename for a in paste.attachments]
+    nosync = {'synchronize_session': False}
+    # Attachments first, for databases that enforce the foreign key.
+    db.session.execute(
+        delete(Attachment).where(Attachment.paste_id == paste.id), execution_options=nosync)
+    claimed = db.session.execute(
+        delete(Paste).where(Paste.id == paste.id), execution_options=nosync).rowcount
+    if claimed != 1:
+        db.session.rollback()
+        abort(410)
+    return stored
+
+
+def _finish_burn(stored):
+    """Commit the claim, once the response has been rendered."""
+    if stored is not None:
+        db.session.commit()
+        remove_attachment_files(stored, current_app.config['UPLOAD_FOLDER'])
+
+
+# VIEW PASTE
+
+@main_bp.route('/p/<slug>', methods=['GET', 'POST'])
+@limiter.limit(lambda: current_app.config['RATE_LIMIT_LOGIN'], methods=['POST'],
+               deduct_when=lambda response: g.get('password_failed', False))
+def view_paste(slug):
+    paste = _get_live_paste(slug)
+
+    if not _is_unlocked(paste):
         if request.method == 'POST':
             pw = request.form.get('password', '')
             if check_password_hash(paste.password_hash, pw):
-                unlocked_list = session.get('unlocked_pastes', [])
-                unlocked_list.append(slug)
-                session['unlocked_pastes'] = unlocked_list
-                paste_passwords = session.get('paste_passwords', {})
-                paste_passwords[slug] = pw
-                session['paste_passwords'] = paste_passwords
-                session.modified = True
+                session['paste_passwords'] = [*_paste_passwords().items(), (slug, pw)][-10:]
                 return redirect(url_for('main.view_paste', slug=slug))
-            else:
-                flash('Incorrect password.', 'danger')
+            g.password_failed = True
+            flash('Incorrect password.', 'danger')
         return render_template('password.html', paste=paste)
 
-    # Decrypt into a local, never into paste.content: the ORM would flush the
-    # plaintext back to the database on the next commit.
-    content = paste.content
-    if paste.is_password_protected:
-        pw = session.get('paste_passwords', {}).get(slug, '')
-        try:
-            content = decrypt_content(content, pw, slug, current_app.config['SECRET_KEY'])
-        except Exception:
-            flash('Could not decrypt paste. Please re-enter the password.', 'danger')
-            unlocked_list = session.get('unlocked_pastes', [])
-            if slug in unlocked_list:
-                unlocked_list.remove(slug)
-            session['unlocked_pastes'] = unlocked_list
-            session.modified = True
-            return render_template('password.html', paste=paste)
+    content = _read_content(paste)
+    if content is None:
+        flash('Could not decrypt paste. Please re-enter the password.', 'danger')
+        session['paste_passwords'] = [
+            (s, p) for s, p in _paste_passwords().items() if s != slug]
+        return render_template('password.html', paste=paste)
 
+    # An unlisted or burn parent is shown without its link or title: this page
+    # may be public, and the URL is all that protects the parent.
     parent_paste = None
     if paste.parent_slug:
-        parent_paste = Paste.query.filter_by(slug=paste.parent_slug).first()
+        parent_paste = Paste.query.filter_by(
+            slug=paste.parent_slug, is_private=False, burn_after_read=False).first()
 
-    # Check if this is the creator's one-time preview (doesn't burn or count)
-    previews = session.get('burn_previews', [])
-    is_creator_preview = paste.burn_after_read and slug in previews
-    if is_creator_preview:
-        previews.remove(slug)
-        session['burn_previews'] = previews
-        session.modified = True
-        if is_single_url(content):
-            return render_template('redirect_paste.html', paste=paste, burn_preview=True,
-                                   redirect_url=content.strip())
-        return render_template('view_paste.html', paste=paste, content=content, burn_preview=True,
-                               parent_paste=parent_paste)
+    # The creator's one-time preview does not burn or count.
+    burn_preview = (paste.burn_after_read and request.method != 'HEAD'
+                    and _forget('burn_previews', slug))
+    stored = None
+    if not burn_preview:
+        stored = _claim_burn(paste)
+        if not paste.burn_after_read:
+            # Increment in SQL: a read-modify-write in Python loses concurrent views.
+            db.session.execute(
+                update(Paste).where(Paste.id == paste.id).values(view_count=Paste.view_count + 1),
+                execution_options={'synchronize_session': False})
+            db.session.commit()
 
-    burn = paste.burn_after_read
-    upload_folder = current_app.config['UPLOAD_FOLDER']
-    if burn:
-        # Claim the paste before rendering it. The DELETE takes SQLite's write
-        # lock until commit, so a concurrent viewer waits here, then deletes
-        # 0 rows and gets 410 instead of a second copy.
-        stored = [a.stored_filename for a in paste.attachments]
-        nosync = {'synchronize_session': False}
-        claimed = db.session.execute(
-            delete(Paste).where(Paste.id == paste.id), execution_options=nosync).rowcount
-        if claimed != 1:
-            db.session.rollback()
-            abort(410)
-        db.session.execute(
-            delete(Attachment).where(Attachment.paste_id == paste.id), execution_options=nosync)
+    # The redirect page has no attachment list.
+    if is_single_url(content) and not paste.attachments:
+        page = render_template('redirect_paste.html', paste=paste, burn_preview=burn_preview,
+                               redirect_url=content.strip(),
+                               is_creator=_forget('url_creator_views', slug))
     else:
-        # Increment in SQL: a read-modify-write in Python loses concurrent views.
-        db.session.execute(
-            update(Paste).where(Paste.id == paste.id).values(view_count=Paste.view_count + 1),
-            execution_options={'synchronize_session': False})
-        db.session.commit()
-
-    if is_single_url(content):
-        creator_views = session.get('url_creator_views', [])
-        is_url_creator = slug in creator_views
-        if is_url_creator:
-            creator_views.remove(slug)
-            session['url_creator_views'] = creator_views
-            session.modified = True
-        response = make_response(render_template('redirect_paste.html', paste=paste,
-                                                 burn_preview=False,
-                                                 redirect_url=content.strip(),
-                                                 is_creator=is_url_creator))
-    else:
-        response = make_response(render_template('view_paste.html', paste=paste, content=content,
-                                                 burn_preview=False, parent_paste=parent_paste))
-
-    if burn:
-        db.session.commit()
-        remove_attachment_files(stored, upload_folder)
-
-    return response
+        page = render_template('view_paste.html', paste=paste, content=content,
+                               burn_preview=burn_preview, parent_paste=parent_paste)
+    _finish_burn(stored)
+    return page
 
 
 # RAW VIEW
 
 @main_bp.route('/p/<slug>/raw')
 def raw_paste(slug):
-    paste = Paste.query.filter_by(slug=slug).first_or_404()
-
-    if paste.is_expired:
-        abort(410)
-
-    if paste.is_password_protected and slug not in session.get('unlocked_pastes', []):
+    paste = _get_live_paste(slug)
+    content = _read_content(paste) if _is_unlocked(paste) else None
+    if content is None:
         abort(403)
 
-    content = paste.content
-    if paste.is_password_protected:
-        pw = session.get('paste_passwords', {}).get(slug, '')
-        try:
-            content = decrypt_content(content, pw, slug, current_app.config['SECRET_KEY'])
-        except Exception:
-            abort(403)
-
-    response = make_response(content)
-    response.headers['Content-Type'] = 'text/plain; charset=utf-8'
-    return response
+    _finish_burn(_claim_burn(paste))
+    return Response(content, content_type='text/plain; charset=utf-8')
 
 
 # FORK PASTE
 
 @main_bp.route('/p/<slug>/fork')
 def fork_paste(slug):
-    paste = Paste.query.filter_by(slug=slug).first_or_404()
-
-    if paste.is_expired:
-        abort(410)
-
-    if paste.is_password_protected and slug not in session.get('unlocked_pastes', []):
+    paste = _get_live_paste(slug)
+    content = _read_content(paste) if _is_unlocked(paste) else None
+    if content is None:
         abort(403)
 
-    content = paste.content
-    if paste.is_password_protected:
-        pw = session.get('paste_passwords', {}).get(slug, '')
-        try:
-            content = decrypt_content(content, pw, slug, current_app.config['SECRET_KEY'])
-        except Exception:
-            abort(403)
-
-    return render_template(
+    stored = _claim_burn(paste)
+    page = render_template(
         'new_paste.html',
         expiry_options=EXPIRY_OPTIONS,
         languages=HLJS_LANGUAGES,
         fork=paste,
         form={
-            'title': f'Fork of {paste.title}',
+            # Not pre-filled for a hidden parent: the fork is public by default.
+            'title': '' if paste.is_private or paste.burn_after_read
+                     else f"Fork of {paste.title or 'Untitled'}",
             'content': content,
             'language': paste.language or '',
         },
     )
+    _finish_burn(stored)
+    return page
+
+
+def _get_attachment(paste, attachment_id):
+    """Return the attachment or 404. A burn paste's files would not burn it, so never serve them."""
+    if paste.burn_after_read:
+        abort(404)
+    return Attachment.query.filter_by(id=attachment_id, paste_id=paste.id).first_or_404()
 
 
 # DOWNLOAD ATTACHMENT
 
 @main_bp.route('/p/<slug>/download/<int:attachment_id>')
 def download_attachment(slug, attachment_id):
-    paste = Paste.query.filter_by(slug=slug).first_or_404()
-
-    if paste.is_expired:
-        abort(410)
-
-    if paste.is_password_protected and slug not in session.get('unlocked_pastes', []):
+    paste = _get_live_paste(slug)
+    if not _is_unlocked(paste):
         abort(403)
 
-    att = Attachment.query.filter_by(id=attachment_id, paste_id=paste.id).first_or_404()
+    att = _get_attachment(paste, attachment_id)
     return send_from_directory(
         current_app.config['UPLOAD_FOLDER'],
         att.stored_filename,
@@ -373,15 +385,11 @@ def download_attachment(slug, attachment_id):
 
 @main_bp.route('/p/<slug>/view/<int:attachment_id>')
 def view_attachment(slug, attachment_id):
-    paste = Paste.query.filter_by(slug=slug).first_or_404()
-
-    if paste.is_expired:
-        abort(410)
-
-    if paste.is_password_protected and slug not in session.get('unlocked_pastes', []):
+    paste = _get_live_paste(slug)
+    if not _is_unlocked(paste):
         abort(403)
 
-    att = Attachment.query.filter_by(id=attachment_id, paste_id=paste.id).first_or_404()
+    att = _get_attachment(paste, attachment_id)
 
     ext = att.original_filename.rsplit('.', 1)[-1].lower() if '.' in att.original_filename else ''
 
@@ -433,7 +441,9 @@ def search():
     results = None
     pagination = None
 
-    if query:
+    if query and SiteSetting.get('public_listing_enabled', 'true') != 'true':
+        results = []
+    elif query:
         now = datetime.now(timezone.utc)
         base = Paste.query.filter(
             Paste.is_private == False,  # noqa: E712

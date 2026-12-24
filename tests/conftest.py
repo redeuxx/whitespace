@@ -16,6 +16,7 @@ class TestConfig:
     MAX_ATTACHMENTS = 10
     RATE_LIMIT_PASTE = '1000 per hour'
     RATE_LIMIT_SEARCH = '1000 per hour'
+    RATE_LIMIT_LOGIN = '1000 per hour'
     PASTES_PER_PAGE = 20
     WTF_CSRF_ENABLED = False
     RATELIMIT_ENABLED = False

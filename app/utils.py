@@ -7,12 +7,11 @@ import random
 import re
 import secrets
 import socket
+import ssl
 import string
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from urllib.error import URLError
 from urllib.parse import urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from werkzeug.utils import secure_filename
 
@@ -99,7 +98,6 @@ def generate_slug(length=8):
 
 
 _SINGLE_URL_RE = re.compile(r'^https?://\S+$', re.IGNORECASE)
-_TITLE_RE = re.compile(r'<title[^>]*>(.*?)</title>', re.IGNORECASE | re.DOTALL)
 
 
 def is_single_url(content):
@@ -122,24 +120,34 @@ def _resolve_safe_host(url):
         raise ValueError("no hostname")
     ip_str = socket.getaddrinfo(hostname, None)[0][4][0]
     addr = ipaddress.ip_address(ip_str)
-    if (addr.is_private or addr.is_loopback or addr.is_link_local
-            or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
+    # is_global also rejects carrier-grade NAT (100.64.0.0/10, used by Tailscale).
+    if not addr.is_global or addr.is_multicast or addr.is_reserved:
         raise ValueError("private/reserved IP")
     return ip_str, parsed
 
-
-class _NoRedirect(HTTPRedirectHandler):
-    # A redirect target would skip the private-IP check, so never follow one.
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-_opener = build_opener(_NoRedirect)
 
 # Title fetches run on a 2-thread pool so a slow or slow-dripping
 # site can stall at most these 2 threads, never a gunicorn request thread.
 # When both are stuck, new pastes just fall back to extract_title.
 _title_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='url-title')
+
+
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def _parse_title(page):
+    """Return the text of the first <title>, or None.
+
+    Plain searches: a lazy regex is quadratic on a hostile page, and holds the
+    GIL, which stalls every request.
+    """
+    lower = page.translate(_ASCII_LOWER)  # str.lower() can change the length
+    tag = lower.find('<title')
+    start = lower.find('>', tag) + 1
+    end = lower.find('</title>', start)
+    if tag < 0 or not start or end < 0:
+        return None
+    return html.unescape(page[start:end].strip())[:120] or None
 
 
 def fetch_url_title(url, timeout=3):
@@ -155,25 +163,37 @@ def _fetch_url_title(url, timeout):
         ip_str, parsed = _resolve_safe_host(url)
     except (OSError, ValueError):
         return None
+    conn = None
     try:
-        # Use the pre-verified IP directly to prevent DNS rebinding.
-        # Wrap IPv6 addresses in brackets per RFC 2732.
-        netloc_ip = f'[{ip_str}]' if ':' in ip_str else ip_str
-        if parsed.port:
-            netloc_ip = f'{netloc_ip}:{parsed.port}'
-        safe_url = parsed._replace(netloc=netloc_ip).geturl()
-        req = Request(safe_url, headers={
+        if parsed.scheme == 'https':
+            conn = http.client.HTTPSConnection(parsed.hostname, parsed.port, timeout=timeout,
+                                               context=ssl.create_default_context())
+        else:
+            conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=timeout)
+        # Connect to the pre-verified IP to prevent DNS rebinding. The hostname
+        # still goes into the Host header and the TLS certificate check.
+        conn._create_connection = lambda address, *args, **kwargs: socket.create_connection(
+            (ip_str, address[1]), *args, **kwargs)
+        path = parsed.path or '/'
+        if parsed.params:
+            path += f';{parsed.params}'
+        if parsed.query:
+            path += f'?{parsed.query}'
+        conn.request('GET', path, headers={
             'User-Agent': 'Mozilla/5.0 (compatible; Whitespace/1.0)',
-            'Host': parsed.netloc,
         })
-        with _opener.open(req, timeout=timeout) as resp:
-            # Only read the first 32 KB - the title is always in the <head>
-            chunk = resp.read(32768).decode('utf-8', errors='replace')
-        m = _TITLE_RE.search(chunk)
-        if m:
-            return html.unescape(m.group(1).strip())[:120]
-    except (URLError, OSError, ValueError, http.client.HTTPException):
+        resp = conn.getresponse()
+        # http.client never follows redirects, whose target would skip the IP check.
+        if resp.status != 200:
+            return None
+        # Only read the first 32 KB - the title is always in the <head>
+        chunk = resp.read(32768).decode('utf-8', errors='replace')
+        return _parse_title(chunk)
+    except (OSError, ValueError, http.client.HTTPException):
         pass
+    finally:
+        if conn is not None:
+            conn.close()
     return None
 
 

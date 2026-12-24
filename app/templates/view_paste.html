@@ -37,11 +37,16 @@
             <span>Protected</span>
           </span>
         {% endif %}
-        {% if paste.parent_slug %}
-          <a href="{{ url_for('main.view_paste', slug=paste.parent_slug) }}" class="tag is-fork" style="font-size:0.75rem;" title="{{ parent_paste.title if parent_paste else paste.parent_slug }}">
+        {% if parent_paste %}
+          <a href="{{ url_for('main.view_paste', slug=parent_paste.slug) }}" class="tag is-fork" style="font-size:0.75rem;" title="{{ parent_paste.title or 'Untitled' }}">
             <span class="icon is-small"><i class="fas fa-code-fork"></i></span>
-            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Fork of &nbsp;{{ parent_paste.title if parent_paste else paste.parent_slug }}</span>
+            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Fork of &nbsp;{{ parent_paste.title or 'Untitled' }}</span>
           </a>
+        {% elif paste.parent_slug %}
+          <span class="tag is-fork" style="font-size:0.75rem;">
+            <span class="icon is-small"><i class="fas fa-code-fork"></i></span>
+            <span>Fork</span>
+          </span>
         {% endif %}
         <span class="paste-meta ml-1">
           {{ time_ago(paste.created_at) }}
@@ -65,6 +70,7 @@
           <span class="icon"><i class="fas fa-copy"></i></span>
           <span>Copy</span>
         </button>
+        {% if not paste.burn_after_read %}
         <a href="{{ url_for('main.raw_paste', slug=paste.slug) }}"
            class="button is-light" title="Raw view" target="_blank">
           <span class="icon"><i class="fas fa-code"></i></span>
@@ -75,6 +81,7 @@
           <span class="icon"><i class="fas fa-code-fork"></i></span>
           <span>Fork</span>
         </a>
+        {% endif %}
         {% if current_user.is_authenticated %}
         <form method="post" action="{{ url_for('admin.delete_paste', slug=paste.slug) }}" style="display:inline;">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
@@ -96,11 +103,11 @@
   <span class="paste-meta" style="font-size:0.75rem;">{{ paste.slug }}</span>
 </div>
 <div class="paste-code-block has-toolbar" style="position:relative;">
-  <pre><code class="hljs-target{% if paste.language %} language-{{ paste.language }}{% endif %}">{{ content }}</code></pre>
+  <pre><code class="hljs-target{% if paste.language %} language-{{ 'bash' if paste.language == 'shell' else paste.language }}{% endif %}">{{ content }}</code></pre>
 </div>
 
 <!-- ATTACHMENTS -->
-{% if paste.attachments %}
+{% if paste.attachments and not paste.burn_after_read %}
 <div class="box mt-4">
   <h2 class="title is-6 mb-3">
     <span class="icon"><i class="fas fa-paperclip"></i></span>
@@ -108,7 +115,7 @@
   </h2>
   {% for att in paste.attachments %}
   {% set ext = att.original_filename.rsplit('.', 1)[-1].lower() if '.' in att.original_filename else '' %}
-  {% set is_image = ext in ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'avif'] %}
+  {% set is_image = ext in ['jpg', 'jpeg', 'png', 'gif', 'webp'] %}
   {% set is_pdf = ext == 'pdf' %}
   <div class="attachment-item">
     <span class="icon" style="color: var(--ws-muted);">
@@ -161,7 +168,7 @@
 {% endblock %}
 
 {% block scripts %}
-{% if paste.language == 'x86asm' %}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/x86asm.min.js" integrity="sha512-PsyL9V1oGfx9uQV60+pJM/GpWAefAPX7sdnE2rQ/jILKHxZCk2TPHMHLOSoihzaatNHpBzksS0EpMqnBXC7XGg==" crossorigin="anonymous" referrerpolicy="no-referrer" data-cfasync="false"></script>
+{% if paste.language in hljs_extra_sri %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/{{ paste.language }}.min.js" integrity="{{ hljs_extra_sri[paste.language] }}" crossorigin="anonymous" referrerpolicy="no-referrer" data-cfasync="false"></script>
 {% endif %}
 {% endblock %}

@@ -19,7 +19,12 @@ def _stored_files(app, slug):
 
 
 def test_burn_view_deletes_attachment_files(app, client):
-    slug = _new_paste(client, expiry='burn', attachments=(io.BytesIO(b'data'), 'a.txt'))
+    from app.extensions import db
+    from app.models import Paste
+    # Burn pastes no longer accept files, but older ones may still have them.
+    slug = _new_paste(client, attachments=(io.BytesIO(b'data'), 'a.txt'))
+    Paste.query.filter_by(slug=slug).one().burn_after_read = True
+    db.session.commit()
     files = _stored_files(app, slug)
     assert files and all(os.path.exists(f) for f in files)
 
