@@ -105,6 +105,11 @@ The build cache keeps the Alpine package layer until the base image changes.
 Run the `--pull --no-cache` build from the table now and then to pick up OS
 security fixes in between.
 
+Restore the database and the uploads folder together, from the same backup. The app deletes
+upload files that are over a day old and belong to no paste, so files newer than a restored
+database would be removed. With the default SQLite
+database, `scripts/deploy.sh` handles both together.
+
 ## Data persistence
 
 Three named volumes are used. `uploads_data` and `db_data` keep your data across

@@ -8,6 +8,7 @@ import secrets
 import socket
 import ssl
 import string
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -284,12 +285,56 @@ def purge_expired_pastes():
 
 
 def remove_attachment_files(stored_filenames, upload_folder):
-    """Delete stored attachment files, ignoring ones already gone."""
+    """Delete stored attachment files, ignoring ones already gone. Returns how many."""
+    from flask import current_app
+    count = failed = 0
+    error = None
     for name in stored_filenames:
         try:
             os.remove(os.path.join(upload_folder, name))
-        except OSError:
+            count += 1
+        except FileNotFoundError:
             pass
+        except OSError as e:
+            failed += 1
+            error = e
+    if failed:  # one line however many; remove_orphaned_files tries again later
+        current_app.logger.error('could not delete %d attachment file(s), last error: %s', failed, error)
+    return count
+
+
+# Names given by save_attachment. Nothing else in the folder is ever touched.
+_STORED_NAME_RE = re.compile(r'[0-9a-f]{32}(\..*)?')
+_ORPHAN_MIN_AGE = 24 * 60 * 60  # seconds, so uploads in progress are left alone
+
+
+def remove_orphaned_files():
+    """Delete day-old upload files that no paste refers to. Returns how many.
+
+    A failed upload, a crash, or a disk error can leave them behind.
+    """
+    from flask import current_app
+    from .extensions import db
+    from .models import Attachment
+    upload_folder = current_app.config['UPLOAD_FOLDER']
+    cutoff = time.time() - _ORPHAN_MIN_AGE
+    old = set()
+    with os.scandir(upload_folder) as entries:
+        for entry in entries:
+            if not _STORED_NAME_RE.fullmatch(entry.name) or not entry.is_file(follow_symlinks=False):
+                continue
+            try:
+                if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                    old.add(entry.name)
+            except FileNotFoundError:  # deleted by another request meanwhile
+                pass
+    if not old:
+        return 0
+    known = set(db.session.scalars(db.select(Attachment.stored_filename)))
+    if not known:
+        # More likely a new or wrong database than a folder full of orphans.
+        return 0
+    return remove_attachment_files(old - known, upload_folder)
 
 
 def save_attachment(file, upload_folder):

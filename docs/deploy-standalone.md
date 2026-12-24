@@ -161,7 +161,7 @@ All options are set via `.env`:
 | `DATABASE_URL` | `sqlite:///whitespace.db` | SQLAlchemy connection string |
 | `ADMIN_USERNAME` | `admin` | Admin panel username |
 | `ADMIN_PASSWORD` | `changeme` | Admin panel password |
-| `UPLOAD_FOLDER` | `uploads` | Path for file attachments |
+| `UPLOAD_FOLDER` | `uploads` | Path for file attachments. Use a separate folder for each database, and restore both from the same backup: files over a day old that the database does not refer to are deleted |
 | `MAX_FILE_SIZE_MB` | `10` | Max upload size per file |
 | `MAX_ATTACHMENTS` | `10` | Max attachments per paste |
 | `RATE_LIMIT_PASTE` | `20 per hour` | Paste creation rate limit. Going over it bans the IP for a day |
