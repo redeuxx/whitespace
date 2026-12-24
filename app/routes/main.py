@@ -15,7 +15,7 @@ from ..models import Attachment, Paste, SiteSetting
 from ..utils import (
     EXPIRY_OPTIONS, HLJS_EXTRA_SRI, HLJS_LANGUAGES, check_banned, decrypt_content, detect_language,
     encrypt_content, extract_title, fetch_url_title, generate_slug, is_single_url,
-    parse_expiry, remove_attachment_files, save_attachment, time_ago, time_until,
+    parse_expiry, purge_expired_pastes, remove_attachment_files, save_attachment, time_ago, time_until,
 )
 
 main_bp = Blueprint('main', __name__)
@@ -202,10 +202,7 @@ def _get_live_paste(slug):
     """Return the paste, or 404. An expired one is deleted and gives 410."""
     paste = Paste.query.filter_by(slug=slug).first_or_404()
     if paste.is_expired:
-        stored = [a.stored_filename for a in paste.attachments]
-        db.session.delete(paste)
-        db.session.commit()
-        remove_attachment_files(stored, current_app.config['UPLOAD_FOLDER'])
+        purge_expired_pastes()
         abort(410)
     if paste.is_password_protected or paste.burn_after_read:
         g.no_store = True
@@ -247,7 +244,9 @@ def _claim_burn(paste):
     db.session.execute(
         delete(Attachment).where(Attachment.paste_id == paste.id), execution_options=nosync)
     claimed = db.session.execute(
-        delete(Paste).where(Paste.id == paste.id), execution_options=nosync).rowcount
+        # The slug too: SQLite reuses the ids of deleted rows.
+        delete(Paste).where(Paste.id == paste.id, Paste.slug == paste.slug),
+        execution_options=nosync).rowcount
     if claimed != 1:
         db.session.rollback()
         abort(410)
@@ -301,10 +300,15 @@ def view_paste(slug):
         stored = _claim_burn(paste)
         if not paste.burn_after_read:
             # Increment in SQL: a read-modify-write in Python loses concurrent views.
-            db.session.execute(
-                update(Paste).where(Paste.id == paste.id).values(view_count=Paste.view_count + 1),
-                execution_options={'synchronize_session': False})
-            db.session.commit()
+            # Committed after rendering: the write lock keeps the row in place, so
+            # the page cannot pick up a new paste that reuses the id.
+            counted = db.session.execute(
+                update(Paste).where(Paste.id == paste.id, Paste.slug == paste.slug)
+                .values(view_count=Paste.view_count + 1),
+                execution_options={'synchronize_session': False}).rowcount
+            if counted != 1:
+                db.session.rollback()
+                abort(410)
 
     # The redirect page has no attachment list.
     if is_single_url(content) and not paste.attachments:
@@ -314,6 +318,7 @@ def view_paste(slug):
     else:
         page = render_template('view_paste.html', paste=paste, content=content,
                                burn_preview=burn_preview, parent_paste=parent_paste)
+    db.session.commit()
     _finish_burn(stored)
     return page
 

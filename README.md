@@ -6,7 +6,7 @@ A self-hosted pastebin built with Flask. Supports syntax highlighting, file atta
 
 - Syntax highlighting with auto-language detection
 - [Optional password protection with AES-256-GCM encryption at rest](https://github.com/redeuxx/whitespace/blob/main/app/utils.py#L54)
-- Expiry options: burn after read, 1h, 1d, 1w, or never
+- Expiry options: burn after read, 1h, 1d, 1w, or never. Expired pastes and their attachments are deleted automatically
 - File attachments (number of attachments is configurable)
 - Fork pastes to create an editable copy
 - Search across paste titles and content (private, password-protected, burn-after-read and expired pastes are never searched)

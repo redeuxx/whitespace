@@ -1,9 +1,12 @@
 import os
+import threading
+import time
 import tomllib
 from pathlib import Path
 
 from flask import Flask, g, render_template, request
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import ObjectDeletedError
 from flask.sessions import SecureCookieSessionInterface
 
 def _read_version():
@@ -29,6 +32,10 @@ class SessionInterface(SecureCookieSessionInterface):
 
     def get_cookie_secure(self, app):
         return request.is_secure or super().get_cookie_secure(app)
+
+
+# How often expired pastes are deleted.
+PURGE_INTERVAL = 300  # seconds
 
 
 def create_app(config_class=Config):
@@ -106,6 +113,29 @@ def create_app(config_class=Config):
             return 'database unavailable', 503, {'Content-Type': 'text/plain'}
         return 'ok', 200, {'Content-Type': 'text/plain'}
 
+    # Expired pastes are deleted by whichever request comes first after the
+    # interval. The container health probe makes one every 30 seconds, so this
+    # also runs on an idle site.
+    purge_lock = threading.Lock()
+    next_purge = time.monotonic() + PURGE_INTERVAL
+
+    @app.before_request
+    def purge_expired():
+        nonlocal next_purge
+        if time.monotonic() < next_purge or not purge_lock.acquire(blocking=False):
+            return
+        try:
+            next_purge = time.monotonic() + PURGE_INTERVAL
+            from .utils import purge_expired_pastes
+            count = purge_expired_pastes()
+            if count:
+                app.logger.warning('deleted %d expired paste(s)', count)
+        except Exception:  # never fail the visitor's request over this
+            db.session.rollback()
+            app.logger.exception('could not delete expired pastes')
+        finally:
+            purge_lock.release()
+
     # Maintenance mode middleware
     @app.before_request
     def check_maintenance():
@@ -141,6 +171,8 @@ def create_app(config_class=Config):
     def not_found(e):
         return render_template('errors/404.html'), 404
 
+    # A paste can expire and be deleted while its page renders.
+    @app.errorhandler(ObjectDeletedError)
     @app.errorhandler(410)
     def gone(e):
         return render_template('errors/410.html'), 410

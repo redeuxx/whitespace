@@ -8,15 +8,17 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from flask import (
-    Blueprint, current_app, flash, g, redirect,
+    Blueprint, abort, current_app, flash, g, redirect,
     render_template, request, url_for,
 )
 from flask_login import UserMixin, current_user, login_required, login_user, logout_user
-from sqlalchemy.orm import defer, selectinload
+from sqlalchemy.orm import defer
 
 from ..extensions import db, limiter, login_manager
 from ..models import BannedIP, Paste, SiteSetting
-from ..utils import EXPIRY_OPTIONS, check_banned, remove_attachment_files, time_ago, time_until
+from ..utils import (
+    EXPIRY_OPTIONS, check_banned, delete_pastes, purge_expired_pastes, time_ago, time_until,
+)
 
 admin_bp = Blueprint('admin', __name__)
 
@@ -168,11 +170,8 @@ def pastes():
 @admin_bp.route('/pastes/<slug>/delete', methods=['POST'])
 @login_required
 def delete_paste(slug):
-    paste = Paste.query.filter_by(slug=slug).first_or_404()
-    stored = [a.stored_filename for a in paste.attachments]
-    db.session.delete(paste)
-    db.session.commit()
-    remove_attachment_files(stored, current_app.config['UPLOAD_FOLDER'])
+    if not delete_pastes(Paste.slug == slug):
+        abort(404)
     flash(f'Paste {slug} deleted.', 'success')
     referrer = request.referrer or ''
     if f'/p/{slug}' in referrer:
@@ -183,17 +182,7 @@ def delete_paste(slug):
 @admin_bp.route('/pastes/purge-expired', methods=['POST'])
 @login_required
 def purge_expired():
-    now = datetime.now(timezone.utc)
-    expired = Paste.query.filter(
-        Paste.expires_at.isnot(None),
-        Paste.expires_at < now,
-    ).options(defer(Paste.content), selectinload(Paste.attachments)).all()
-    count = len(expired)
-    stored = [a.stored_filename for p in expired for a in p.attachments]
-    for paste in expired:
-        db.session.delete(paste)
-    db.session.commit()
-    remove_attachment_files(stored, current_app.config['UPLOAD_FOLDER'])
+    count = purge_expired_pastes()
     flash(f'Purged {count} expired paste(s).', 'success')
     return redirect(url_for('admin.pastes'))
 

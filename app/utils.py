@@ -257,6 +257,32 @@ def check_banned():
             continue
 
 
+def delete_pastes(condition):
+    """Delete the pastes matching a condition, with their attachments. Returns how many.
+
+    The DELETE itself checks the condition. Deleting rows selected earlier by id
+    could hit a new paste, since SQLite reuses the ids of deleted rows.
+    """
+    from flask import current_app
+    from sqlalchemy import delete, select
+    from .extensions import db
+    from .models import Attachment, Paste
+    in_pastes = Attachment.paste_id.in_(select(Paste.id).where(condition))
+    stored = db.session.scalars(select(Attachment.stored_filename).where(in_pastes)).all()
+    nosync = {'synchronize_session': False}
+    db.session.execute(delete(Attachment).where(in_pastes), execution_options=nosync)
+    count = db.session.execute(delete(Paste).where(condition), execution_options=nosync).rowcount
+    db.session.commit()
+    remove_attachment_files(stored, current_app.config['UPLOAD_FOLDER'])
+    return count
+
+
+def purge_expired_pastes():
+    """Delete expired pastes. Returns how many."""
+    from .models import Paste
+    return delete_pastes(Paste.expires_at < datetime.now(timezone.utc))  # never matches NULL
+
+
 def remove_attachment_files(stored_filenames, upload_folder):
     """Delete stored attachment files, ignoring ones already gone."""
     for name in stored_filenames:
