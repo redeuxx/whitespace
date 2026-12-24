@@ -12,6 +12,7 @@ from flask import (
     render_template, request, url_for,
 )
 from flask_login import UserMixin, current_user, login_required, login_user, logout_user
+from sqlalchemy.orm import defer, selectinload
 
 from ..extensions import db, limiter, login_manager
 from ..models import BannedIP, Paste, SiteSetting
@@ -54,7 +55,6 @@ admin_bp.before_request(check_banned)
 @admin_bp.context_processor
 def inject_globals():
     return {
-        'site_name': SiteSetting.get('site_name', 'Whitespace'),
         'time_ago': time_ago,
         'time_until': time_until,
     }
@@ -118,7 +118,8 @@ def dashboard():
         Paste.expires_at < now,
     ).count()
     banned_ips = BannedIP.query.count()
-    recent_pastes = Paste.query.order_by(Paste.created_at.desc()).limit(10).all()
+    # The admin lists never show content, which can be 500 KB per row.
+    recent_pastes = Paste.query.options(defer(Paste.content)).order_by(Paste.created_at.desc()).limit(10).all()
 
     return render_template(
         'admin/dashboard.html',
@@ -142,7 +143,7 @@ def pastes():
     filter_by = request.args.get('filter', 'all')
     now = datetime.now(timezone.utc)
 
-    query = Paste.query
+    query = Paste.query.options(defer(Paste.content))
     if filter_by == 'public':
         query = query.filter_by(is_private=False)
     elif filter_by == 'private':
@@ -186,7 +187,7 @@ def purge_expired():
     expired = Paste.query.filter(
         Paste.expires_at.isnot(None),
         Paste.expires_at < now,
-    ).all()
+    ).options(defer(Paste.content), selectinload(Paste.attachments)).all()
     count = len(expired)
     stored = [a.stored_filename for p in expired for a in p.attachments]
     for paste in expired:
@@ -323,7 +324,7 @@ def settings():
 # ABOUT
 
 _REMOTE_PYPROJECT = (
-    'https://raw.githubusercontent.com/redeuxx/whitespace/master/pyproject.toml'
+    'https://raw.githubusercontent.com/redeuxx/whitespace/main/pyproject.toml'
 )
 
 
