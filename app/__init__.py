@@ -3,6 +3,7 @@ import tomllib
 from pathlib import Path
 
 from flask import Flask, g, render_template, request
+from sqlalchemy.exc import IntegrityError
 from flask.sessions import SecureCookieSessionInterface
 
 def _read_version():
@@ -114,7 +115,8 @@ def create_app(config_class=Config):
         if SiteSetting.get('maintenance_mode', 'false') == 'true':
             from flask_login import current_user
             if not current_user.is_authenticated:
-                if not request.path.startswith('/admin'):
+                # /static too, or this page and the admin login have no styling.
+                if not request.path.startswith(('/admin', '/static/')):
                     return render_template('maintenance.html'), 503
 
     @app.after_request
@@ -133,6 +135,8 @@ def create_app(config_class=Config):
     def forbidden(e):
         return render_template('errors/403.html'), 403
 
+    # Page numbers and ids in URLs can exceed SQLite's 64-bit integers.
+    @app.errorhandler(OverflowError)
     @app.errorhandler(404)
     def not_found(e):
         return render_template('errors/404.html'), 404
@@ -162,7 +166,10 @@ def create_app(config_class=Config):
                     expires_at=expires_at
                 )
                 db.session.add(ban)
-                db.session.commit()
+                try:
+                    db.session.commit()
+                except IntegrityError:  # a concurrent request banned it first
+                    db.session.rollback()
 
         return render_template('errors/429.html'), 429
 

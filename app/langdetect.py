@@ -54,6 +54,24 @@ HLJS_LANGUAGES = sorted({
     'x86asm',
 })
 
+# Languages missing from the common highlight.js bundle in base.html. Each needs its own
+# script, given here as the integrity hash cdnjs publishes for 11.9.0.
+HLJS_EXTRA_SRI = {
+    'apache': 'sha512-I2n2M3wONLlHjeqY7gTxE0hgu3AMeKO68+vBtfjp5onoRy/0J6ghcpS6pqtRG4eRessKN8cbH9N2CnYBWCLoGA==',
+    'clojure': 'sha512-KaEPWVghlkqO036k5Mrh5xEYznAGnzWWx7fpcWVGTsLlCtcovEXZy7wOkQQJk8JLRWR0pAOTI38os+rhQxflxg==',
+    'dart': 'sha512-xLkCPLQ74YZ17mkq6WJX4VcAH+D+fbtYxEcwKEENJtuUgMdt2A8aacH2dd1ZQVQyQHCPtIAQFaXrknvFpztpbg==',
+    'dockerfile': 'sha512-y0uGK4Ql/eJrIn2uOu2Hfc/3wnQpAHlEF58pL7akgWaVnuOJ8D5Aal/VPRKyMGADVuAavg1yVdLUpn9PlnGmYA==',
+    'elixir': 'sha512-3EUaMUg273axyeDmyXAM/sgmgO6iL/iZOMbl2lybNvL1pMa+mMx3qpdkp7mrTOqXoazWGXtPSmhsvJP2ArIiRw==',
+    'erlang': 'sha512-dyluxpGBn7tD2bL0njuK65lhdpNLg4DwqXZqyIGZxSCW3cbbPI3CLDEwowAsIfg9/sS5G5Kv9smgnn0OWWj4Aw==',
+    'haskell': 'sha512-BLdZOnIuKk+IzhLlZ717U+NlMPDI0kb/F6CcaYZHT9j73TLHEHKIVFeG5jl5EBGylm5cGaELO6N64cIZjk8H2g==',
+    'latex': 'sha512-kK//jFMyHXh0McwOv/b3F966UAnHZ1W8sfznS0dhX+gd6yvrPkOi+Fo8dcEBGQGXh4p0k7jquEnv16FybB4T5Q==',
+    'nginx': 'sha512-8IL2n2grBY6xisj2Mk+31yI1tw6zoYdH+MsZbD+lpU8poLYhuUw78HDEXgSaSFuHD8++94Adra1Z97sgAdX91g==',
+    'powershell': 'sha512-jWH48mwjihORkGHkvD8l0E/MtDgvY0C69eaYitXkI28ZneLUso2I3PgrN8lNnF3esiwHIFy0QODZy7ypmo9Flg==',
+    'scala': 'sha512-0+aCiPXDYGS6AB690Q8UQsyo4J2CBFkOMd3WD74f4O6qqFMAP+oNRmCKwcKPoQUWcccO4TV/dUxs3BcuzbWgqQ==',
+    'vim': 'sha512-WQeMoFdBHLoCUf84PnXl0ZCHn6mMrMM0mO1XWKpQ0Q3SZjxMg/jZLcJ9NjwAaUH+dvuLipOlPTkGSuubEJdnFw==',
+    'x86asm': 'sha512-PsyL9V1oGfx9uQV60+pJM/GpWAefAPX7sdnE2rQ/jILKHxZCk2TPHMHLOSoihzaatNHpBzksS0EpMqnBXC7XGg==',
+}
+
 
 def _pygments_detect(text):
     """Score curated Pygments lexers and return the best hljs name, or None."""

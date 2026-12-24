@@ -70,7 +70,7 @@
             {% set start = [0, idx - 60]|max %}
             {% set snippet = paste.content[start:idx + 120] %}
             <p class="paste-meta mt-1" style="font-family: monospace; font-size: 0.78rem;">
-              {% if start > 0 %}&hellip;{% endif %}{{ snippet | e }}{% if (start + 120) < paste.content|length %}&hellip;{% endif %}
+              {% if start > 0 %}&hellip;{% endif %}{{ snippet | e }}{% if (idx + 120) < paste.content|length %}&hellip;{% endif %}
             </p>
           {% endif %}
         </div>

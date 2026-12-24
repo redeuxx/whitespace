@@ -13,7 +13,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from ..extensions import db, limiter
 from ..models import Attachment, Paste, SiteSetting
 from ..utils import (
-    EXPIRY_OPTIONS, HLJS_LANGUAGES, check_banned, decrypt_content, detect_language,
+    EXPIRY_OPTIONS, HLJS_EXTRA_SRI, HLJS_LANGUAGES, check_banned, decrypt_content, detect_language,
     encrypt_content, extract_title, fetch_url_title, generate_slug, is_single_url,
     parse_expiry, remove_attachment_files, save_attachment, time_ago, time_until,
 )
@@ -29,12 +29,11 @@ def inject_globals():
     from app import __version__
     return {
         'public_listing_enabled': SiteSetting.get('public_listing_enabled', 'true') == 'true',
-        'site_name': SiteSetting.get('site_name', 'Whitespace'),
-        'site_description': SiteSetting.get('site_description', 'A simple, clean pastebin.'),
         'time_ago': time_ago,
         'time_until': time_until,
         'max_attachments': current_app.config['MAX_ATTACHMENTS'],
         'app_version': __version__,
+        'hljs_extra_sri': HLJS_EXTRA_SRI,
     }
 
 
@@ -76,7 +75,9 @@ def index():
 @limiter.limit(lambda: current_app.config['RATE_LIMIT_PASTE'], methods=['POST'])
 def new_paste():
     if request.method == 'POST':
-        content = request.form.get('content', '').strip()
+        # Keep leading indentation. Browsers submit CRLF, which breaks scripts
+        # fetched from the raw view.
+        content = request.form.get('content', '').replace('\r\n', '\n').rstrip()
         # Multipart fields are capped by MAX_FORM_MEMORY_SIZE, urlencoded ones
         # are not: apply the same cap to both.
         if len(content) > current_app.config['MAX_FORM_MEMORY_SIZE']:
@@ -86,7 +87,7 @@ def new_paste():
             return render_template('new_paste.html', expiry_options=EXPIRY_OPTIONS,
                                    languages=HLJS_LANGUAGES, form=request.form)
 
-        title = request.form.get('title', '').strip()
+        title = request.form.get('title', '').strip()[:200]
         language = request.form.get('language', '').strip()
         is_private = request.form.get('visibility') == 'private'
         password = request.form.get('password', '')
@@ -98,8 +99,8 @@ def new_paste():
             else:
                 title = extract_title(content)
 
-        if not language or language == 'auto':
-            language = detect_language(content)
+        if language not in HLJS_LANGUAGES:
+            language = detect_language(content.strip())
 
         expires_at, burn_after_read = parse_expiry(expiry_str)
         password_hash = generate_password_hash(password) if password else None
@@ -452,8 +453,8 @@ def search():
             Paste.password_hash.is_(None),
             db.or_(Paste.expires_at.is_(None), Paste.expires_at > now),
             db.or_(
-                Paste.title.ilike(f'%{query}%'),
-                Paste.content.ilike(f'%{query}%'),
+                Paste.title.icontains(query, autoescape=True),
+                Paste.content.icontains(query, autoescape=True),
             ),
         ).order_by(Paste.created_at.desc())
 

@@ -3,7 +3,6 @@ import html
 import http.client
 import ipaddress
 import os
-import random
 import re
 import secrets
 import socket
@@ -15,7 +14,7 @@ from urllib.parse import urlparse
 
 from werkzeug.utils import secure_filename
 
-from .langdetect import HLJS_LANGUAGES, PYGMENTS_TO_HLJS, detect_language  # noqa: F401
+from .langdetect import HLJS_EXTRA_SRI, HLJS_LANGUAGES, PYGMENTS_TO_HLJS, detect_language  # noqa: F401
 
 # Encryption format versions
 _V1_PREFIX = 'enc:v1:'  # legacy: PBKDF2-SHA256 + AES-128-CBC (Fernet)
@@ -208,7 +207,7 @@ def extract_title(content):
     ]
     if not candidates:
         return 'Untitled'
-    return random.choice(candidates)[:80]
+    return candidates[0][:80]
 
 
 def parse_expiry(expiry_str):
@@ -269,8 +268,10 @@ def remove_attachment_files(stored_filenames, upload_folder):
 
 def save_attachment(file, upload_folder):
     """Save an uploaded file and return (original_filename, stored_filename, size)."""
-    original = secure_filename(file.filename)
-    ext = os.path.splitext(original)[1]
+    # secure_filename drops non-ASCII characters, which can leave nothing. Keep
+    # the end of long names, where the extension is.
+    original = secure_filename(file.filename)[-200:] or 'attachment'
+    ext = os.path.splitext(original)[1][:20]
     stored = secrets.token_hex(16) + ext
     path = os.path.join(upload_folder, stored)
     file.save(path)
