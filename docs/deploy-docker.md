@@ -243,4 +243,8 @@ Set `DATABASE_URL` in `.env` to a PostgreSQL or MySQL connection string:
 DATABASE_URL=postgresql://user:password@host:5432/whitespace
 ```
 
+The image ships only the SQLite driver. Add one for your database first (for example
+`uv add psycopg2-binary`) and rebuild. This setup is not covered by the tests, and
+`scripts/deploy.sh` does not back up or restore an external database.
+
 Add the database service to `docker-compose.yml` or point to an external host.
