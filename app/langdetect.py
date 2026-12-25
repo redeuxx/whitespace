@@ -290,19 +290,13 @@ def _manual_detect(text):
        re.search(r';\s*\}', text):
         return 'css'
 
-    # Shell/Bash - check before Markdown because backticks in shell scripts
-    # (command substitution) would otherwise trigger the Markdown backtick heuristic.
+    # Shell/Bash
     _SHELL_SHEBANG = r'^#!\s*/\S*(sh|bash|zsh|ksh|dash)\b'
     _SHELL_KEYWORDS = r'\b(fi|esac|elif|done)\b'
     _SHELL_CONSTRUCTS = r'(if\s+\[\[?|for\s+\w+\s+in\s+|while\s+\[\[?|case\s+\S+\s+in\b|\bdo\b)'
     if re.search(_SHELL_SHEBANG, text, M) or \
        (re.search(_SHELL_KEYWORDS, text) and re.search(_SHELL_CONSTRUCTS, text)):
         return 'shell'
-
-    # Markdown - headings or list + emphasis
-    if re.search(r'^#{1,6}\s+\S', text, M) and \
-       re.search(r'(\*\*|__|`|\[[^\[\]]+\]\([^()]+\))', text):
-        return 'markdown'
 
     # Makefile - tab-indented recipes
     if re.search(r'^\w[\w.\-/ ]*:', text, M) and \
@@ -330,10 +324,117 @@ def _manual_detect(text):
     return None
 
 
+# MARKDOWN
+
+# Never Markdown: other formats that embed or resemble it.
+_MD_OTHER_FORMAT = re.compile(r'#!|<\?|<!doctype|<html|\{|\[\s*(["{]|$)|diff --git |--- \S', re.IGNORECASE)
+# One such line outside a code fence means the text is source code.
+_MD_CODE_LINE = re.compile(
+    r'[rRuU]?(\"{3}|\'{3})|(def|class)\s+\w+\s*[(:]|from\s+[\w.]+\s+import\s|import\s+[\w.{*"\']+.*(;|["\'])$|import\s+[\w.]+$'
+    r'|#include\s*[<"]|package\s+[\w.]+;?$|FROM\s+\S+$|@@ .* @@'
+    r'|(export|const|let|var|function|public|private|static|using|fn|func|type|struct|impl)\s.*[;{(]$')
+# Lines that are likely code or config. Prose has few of them.
+_MD_CODE_LIKE = re.compile(
+    r'.*([;{}]|\b(do|then|end|fi|done))$|[\w.$\[\]"\'-]+\s*(=|:=|\+=|<-)\s*\S|[\w.-]+:(\s+\S.*)?$'
+    r'|\[[^\[\]]+\]$|(return|if|for|while|echo|sudo|export|set|RUN|COPY|ENV|CMD)\s')
+_MD_YAML_ITEM = re.compile(r'\s*-\s+[\w.-]+:(\s|$)')
+_MD_COMMENT = re.compile(r'\s*(//|/\*|--\s|;)')
+# Only backticks: ~~~ also underlines headings in reStructuredText.
+_MD_FENCE = re.compile(r' {0,3}(`{3,})([^`]*)$')
+_MD_HEADING = re.compile(r'(#{1,6})\s+\S')
+_MD_TABLE_RULE = re.compile(r'\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$')
+_MD_LINK = re.compile(r'(?<!\w)\[[^\[\]]+\]\((https?://|mailto:|[#/]|\.{1,2}/|[\w-]+\.\w)[^()\s]*\)')
+_MD_BOLD = re.compile(r'(?<![\w*/])\*\*[\w"\'(`\[][^*]*\*\*(?![\w*/])')
+_MD_CODE_SPAN = re.compile(r'(?<![`\w=$\\])`[^`]+`(?![`\w])')
+_MD_LIST = re.compile(r' {0,3}([-*+]|\d{1,9}[.)])\s+\S')
+_MD_TASK = re.compile(r'\s*[-*+]\s+\[[ xX]\]\s+\S')
+_MD_QUOTE = re.compile(r' {0,3}>\s+\S')
+
+
+def _is_markdown(text):
+    """
+    Return True if several independent signs say Markdown and little says code.
+
+    The result only decides whether the paste page offers a rendered view. Users
+    can also pick Markdown by hand, so the renderer in main.ts must be safe for
+    any input and must never rely on this check. When in doubt, answer False.
+
+    Patterns match one line at a time and the caller limits the text, so hostile
+    input cannot make this slow.
+    """
+    if _MD_OTHER_FORMAT.match(text):
+        return False
+    lines = [line.rstrip() for line in text.splitlines()]
+
+    # Front matter is YAML, so leave it out.
+    if lines and lines[0] == '---' and '---' in lines[1:]:
+        lines = lines[lines.index('---', 1) + 1:]
+
+    # Code inside fences says nothing about the text around it.
+    prose, fence, fences = [], None, 0
+    for line in lines:
+        match = _MD_FENCE.match(line)
+        if fence:
+            if match and match[1].startswith(fence) and not match[2].strip():
+                fence = None
+        elif match:
+            fence = match[1]
+            fences += 1
+            prose.append('')
+        else:
+            prose.append(line)
+
+    filled = [line for line in prose if line]
+    if any(_MD_CODE_LINE.match(line) for line in filled):
+        return False
+    code_like = sum(bool(_MD_CODE_LIKE.match(line.lstrip())) for line in filled
+                    if not _MD_LINK.search(line))
+    if code_like > max(1, len(filled) * 0.25):
+        return False
+
+    # HEADINGS: a comment usually touches the code below it, a heading usually
+    # has blank lines around it.
+    padded = ['', *prose, '']
+    headings = 0
+    for before, line, after in zip(padded, padded[1:], padded[2:]):
+        if _MD_HEADING.match(line):
+            headings = max(headings, 1 if before or after else 2)
+
+    # Emphasis and code spans also occur in comments, which are skipped here.
+    body = [line for line in filled if not line.lstrip().startswith('#') and not _MD_COMMENT.match(line)]
+    markup = 0
+    if fences:
+        markup += 3
+    if any(_MD_TASK.match(line) for line in body):
+        markup += 3
+    if any('|' in a and '|' in b and _MD_TABLE_RULE.match(b) for a, b in zip(prose, prose[1:])):
+        markup += 3
+    # Changelogs link their version headings (##). A single # may be a comment.
+    if any(_MD_LINK.search(line) for line in filled
+           if line in body or line.startswith('##')):
+        markup += 2
+    if any(_MD_BOLD.search(line) for line in body):
+        markup += 2
+    if any(_MD_CODE_SPAN.search(line) for line in body):
+        markup += 1
+    if any(_MD_QUOTE.match(line) for line in body):
+        markup += 1
+    lists = sum(bool(_MD_LIST.match(line)) for line in body) >= 2
+
+    # A heading and a list alone also describe a commented YAML file.
+    if not markup and (code_like or any(_MD_YAML_ITEM.match(line) for line in filled)):
+        return False
+    return (headings == 2 or markup >= 2) and headings + markup + lists >= 3
+
+
 def detect_language(content):
     if not content or len(content.strip()) < 10:
         return None
     text = content[:4000]
+
+    # First: Markdown often holds code blocks that the checks below would match.
+    if _is_markdown(text):
+        return 'markdown'
 
     # Assembly files often open with large comment blocks (copyright headers,
     # test-case descriptions) that push directives past the 4000-char window.
