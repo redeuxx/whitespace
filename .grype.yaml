@@ -7,3 +7,17 @@ exclude:
   - ./node_modules/**
   - ./uploads/**
   - ./tests/uploads_test/**
+ignore:
+  # Trivy does not flag these, so they have no .trivyignore counterpart.
+  # SQLite FTS5 heap overflows. They need FTS5 tables plus the ability to run
+  # SQL or supply a database file. The app has no FTS5 tables, builds every
+  # query through SQLAlchemy with bound parameters, and never opens an uploaded
+  # file as a database. No fixed SQLite release or Alpine package yet (checked
+  # 2026-12-24, sqlite-libs 3.54.1-r1).
+  # expires 2027-01-31
+  - vulnerability: CVE-2026-154739
+    package:
+      name: sqlite-libs
+  - vulnerability: CVE-2026-154740
+    package:
+      name: sqlite-libs
