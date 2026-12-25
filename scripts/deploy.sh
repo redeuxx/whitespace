@@ -7,7 +7,8 @@
 #      old image as <image>:previous.
 #   2. Check there is room for a backup, stop the app, back up the data volumes
 #      and .env, and verify the archive holds every file.
-#   3. Start the new container and wait until it reports healthy.
+#   3. Start the new container, wait until it reports healthy, and remove the
+#      exited fix-permissions container.
 #
 # If anything fails while the app is stopped (an error, Ctrl-C, a hangup, a
 # closed pipe), the previous container is started again. If the script is
@@ -83,6 +84,15 @@ health_of() {
         "$1" 2>/dev/null || echo missing
 }
 
+# The one-shot fix-permissions container has done its work once the app is
+# healthy. Keep its output (ownership warnings) in the log and remove it, so no
+# exited container is left behind. The next `docker compose up` recreates it.
+remove_helper() {
+    detached docker compose logs --no-color fix-permissions >> "$log_file" 2>&1 < /dev/null || true
+    detached docker compose rm -f fix-permissions >> "$log_file" 2>&1 < /dev/null ||
+        log "warning: could not remove the exited fix-permissions container"
+}
+
 # Wait until the web container is healthy; fail on unhealthy or timeout.
 wait_healthy() {
     waited=0
@@ -90,6 +100,7 @@ wait_healthy() {
     while :; do
         health=$(health_of "$container")
         if [ "$health" = healthy ]; then
+            remove_helper
             return 0
         fi
         if [ "$health" != starting ] || [ "$waited" -ge "$health_timeout" ]; then

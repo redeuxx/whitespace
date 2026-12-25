@@ -36,6 +36,7 @@ check() {
     fi
 }
 web() { docker compose ps -q web; }
+helpers() { docker compose ps -aq fix-permissions | wc -l; }
 healthy() {
     for _ in $(seq 1 60); do
         if [ "$(docker inspect -f '{{.State.Health.Status}}' "$(web)" 2>/dev/null)" = healthy ]; then
@@ -86,6 +87,13 @@ before_image=$(docker inspect -f '{{.Image}}' "$(web)")
 deploy > /dev/null 2>&1
 check "$?" 0 "exit 0"
 check "$(healthy)" yes "new app healthy"
+check "$(helpers)" 0 "exited fix-permissions container removed"
+docker compose restart > /dev/null 2>&1
+check "$?" 0 "docker compose restart works without it"
+docker compose stop > /dev/null 2>&1
+docker compose start > /dev/null 2>&1
+check "$?" 0 "docker compose stop and start work without it"
+check "$(healthy)" yes "and healthy"
 for backup in "$BACKUP_ROOT"/whitespace-backup-*/; do :; done
 check "$(find "${backup}volumes.tgz" "${backup}env" -perm 600 | wc -l)" 2 "backup files are mode 600"
 check "$(tar -tzf "${backup}volumes.tgz" | grep -c '^instance/$')" 1 "backup has instance/"
@@ -160,6 +168,7 @@ fake_docker build "\"$real_docker\" compose build --pull --no-cache >&2 &&
 HEALTH_TIMEOUT=30 deploy > /dev/null 2>&1
 check "$?" 1 "exit 1"
 check "$(healthy)" yes "app healthy after rollback"
+check "$(helpers)" 0 "exited fix-permissions container removed after rollback"
 check "$(docker inspect -f '{{.Image}}' "$(web)")" "$before_image" "running the previous image"
 files=$(docker compose exec -T web ls /app/instance)
 check "$(printf '%s\n' "$files" | grep -c '^before-deploy$')" 1 "file from before the deploy kept"

@@ -9,6 +9,10 @@ services:
     depends_on:
       fix-permissions:
         condition: service_completed_successfully
+        # `up` still runs it first and waits for it, but a failure only warns.
+        # Lets `docker compose start` work after its exited container was
+        # removed. Needs Compose 2.20 or later.
+        required: false
     ports:
       # Loopback only: the app trusts X-Forwarded-For from one proxy, so it
       # must not be reachable except through that proxy.

@@ -76,6 +76,8 @@ The admin panel is at [http://localhost:8118/admin](http://localhost:8118/admin)
 sets `pull_policy: build`, so `up` rebuilds the image from the pulled code
 (unchanged layers come from the build cache), and the `fix-permissions`
 service fixes volume ownership before the app starts. Migrations run on start.
+`fix-permissions` then stays listed as exited, which is normal;
+`docker compose rm -f fix-permissions` removes it.
 
 `scripts/deploy.sh` does the same with more safety, and is what to use on a
 server you care about:
@@ -86,7 +88,8 @@ server you care about:
    up the volumes and `.env` to `whitespace-backup-YYYYMMDD-HHMMSS/` there
    (mode 600). The archive is checked to hold every file in the volumes.
 3. Starts the new container and waits until it reports healthy
-   (`HEALTH_TIMEOUT`, default 120 seconds).
+   (`HEALTH_TIMEOUT`, default 120 seconds). The exited `fix-permissions`
+   container is then removed.
 
 If anything fails while the app is stopped (an error, Ctrl-C, a dropped SSH
 session, a closed output pipe), the previous container is started again. If
