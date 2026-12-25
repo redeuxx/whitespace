@@ -115,3 +115,16 @@ def test_url_title_fetch_does_not_follow_redirects(monkeypatch):
         assert utils.fetch_url_title(f'http://example.test:{port}/start') is None
     finally:
         server.shutdown()
+
+
+def test_static_urls_change_with_the_file(app, tmp_path, monkeypatch):
+    from flask import url_for
+    script = tmp_path / 'a.js'
+    script.write_text('1')
+    monkeypatch.setattr(app, 'static_folder', str(tmp_path))
+    with app.test_request_context():
+        os.utime(script, (1000, 1000))
+        assert url_for('static', filename='a.js').endswith('?v=1000')
+        os.utime(script, (2000, 2000))
+        assert url_for('static', filename='a.js').endswith('?v=2000')
+        assert url_for('static', filename='missing.js').endswith('/missing.js')

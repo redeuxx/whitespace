@@ -91,6 +91,17 @@ def create_app(config_class=Config):
             return ''
         return _LANG_DISPLAY.get(lang, lang.capitalize())
 
+    # Browsers and proxies cache static files for hours. A new URL per file
+    # version keeps pages from running with an older script or stylesheet.
+    @app.url_defaults
+    def add_static_version(endpoint, values):
+        if endpoint == 'static' and values.get('filename'):
+            try:
+                values.setdefault('v', int(os.path.getmtime(
+                    os.path.join(app.static_folder, values['filename']))))
+            except OSError:
+                pass
+
     # App-level context processor so error pages get the same globals as normal pages
     @app.context_processor
     def inject_globals():
