@@ -242,6 +242,42 @@ html, body {
   border-radius: 0 0 8px 8px;
 }
 
+/* RENDERED MARKDOWN */
+.markdown-body {
+  background-color: var(--ws-surface);
+  border: 1px solid var(--ws-border);
+  border-radius: 0 0 8px 8px;
+  padding: 1.25rem 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.markdown-body :is(h1, h2, h3, h4, h5, h6, strong, th, td) {
+  color: var(--ws-text);
+}
+
+.markdown-body a {
+  color: var(--ws-accent);
+}
+
+.markdown-body :is(pre, code, blockquote) {
+  background-color: var(--ws-bg);
+  color: var(--ws-text);
+}
+
+.markdown-body pre code {
+  padding: 0;
+}
+
+.markdown-body table {
+  display: block;
+  overflow-x: auto;
+}
+
+#md-toggle .is-active {
+  background-color: var(--ws-accent);
+  color: var(--ws-bg);
+}
+
 /* ── Paste list ── */
 .paste-row {
   display: flex;

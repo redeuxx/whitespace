@@ -6,7 +6,7 @@
   <title>{% block title %}{{ site_name }}{% endblock %}</title>
 
   <!-- Theme init - must run before CSS to prevent flash. data-cfasync="false" keeps Cloudflare Rocket Loader from deferring this block. -->
-  <script data-cfasync="false">(function(){var t=localStorage.getItem('ws-theme')||'dark';document.documentElement.setAttribute('data-theme',t);})();</script>
+  <script data-cfasync="false"{% if csp_nonce %} nonce="{{ csp_nonce }}"{% endif %}>(function(){var t=localStorage.getItem('ws-theme')||'dark';document.documentElement.setAttribute('data-theme',t);})();</script>
 
   <!-- Bulma CSS -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@1.0.2/css/bulma.min.css" integrity="sha512-RpeJZX3aH5oZN3U3JhE7Sd+HG8XQsqmP3clIbu4G28p668yNsRNj3zMASKe1ATjl/W80wuEtCx2dFA8xaebG5w==" crossorigin="anonymous" referrerpolicy="no-referrer" />

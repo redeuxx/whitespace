@@ -1,4 +1,5 @@
 import os
+import secrets
 from datetime import datetime, timezone
 
 from flask import (
@@ -262,6 +263,23 @@ def _finish_burn(stored):
 
 # VIEW PASTE
 
+# CDN paths are spelled out: cdnjs as a whole also hosts libraries that would
+# let injected markup run code.
+_PASTE_CSP = '; '.join([
+    "script-src 'self' 'nonce-{nonce}'"
+    ' https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/'
+    ' https://cdnjs.cloudflare.com/ajax/libs/markdown-it/15.2.1/',
+    "img-src 'self' data:",
+    "frame-src 'self'",
+    # The highlighter runs in a worker built from the verified library source.
+    "connect-src 'self' https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/",
+    'worker-src blob:',
+    "form-action 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+])
+
+
 @main_bp.route('/p/<slug>', methods=['GET', 'POST'])
 @limiter.limit(lambda: current_app.config['RATE_LIMIT_LOGIN'], methods=['POST'],
                deduct_when=lambda response: g.get('password_failed', False))
@@ -316,8 +334,13 @@ def view_paste(slug):
                                redirect_url=content.strip(),
                                is_creator=_forget('url_creator_views', slug))
     else:
-        page = render_template('view_paste.html', paste=paste, content=content,
-                               burn_preview=burn_preview, parent_paste=parent_paste)
+        # Second line of defence for the rendered Markdown view: even if markup
+        # got past the renderer, the browser would not run scripts from it.
+        nonce = secrets.token_urlsafe(16)
+        page = make_response(render_template(
+            'view_paste.html', paste=paste, content=content, csp_nonce=nonce,
+            burn_preview=burn_preview, parent_paste=parent_paste))
+        page.headers['Content-Security-Policy'] = _PASTE_CSP.format(nonce=nonce)
     db.session.commit()
     _finish_burn(stored)
     return page

@@ -1,6 +1,9 @@
-declare const hljs: {
-  highlightElement(block: Element): void;
-};
+interface MarkdownIt {
+  linkify: { set(options: Record<string, boolean>): void };
+  render(source: string): string;
+}
+// Loaded only on Markdown pastes.
+declare const markdownit: ((options: Record<string, boolean>) => MarkdownIt) | undefined;
 
 function initWhitespace(): void {
 
@@ -47,15 +50,15 @@ function initWhitespace(): void {
   });
 
   // SYNTAX HIGHLIGHTING + LINE NUMBERS
-  document.querySelectorAll('pre code.hljs-target').forEach(block => {
+  document.querySelectorAll<HTMLElement>('pre code.hljs-target').forEach(block => {
     // textContent, read before highlighting: same text, no forced layout.
     const text = block.textContent ?? '';
-    // Auto-detection runs every grammar (seconds on a 500 KB log),
-    // so big pastes the server could not classify render as plain text.
-    if (text.length > 100000 && !/\blanguage-/.test(block.className)) {
-      block.classList.add('language-plaintext');
+    block.classList.add('hljs');
+    // Auto-detection runs every grammar, so big pastes the server could not
+    // classify stay plain text.
+    if (text.length <= 100000 || /\blanguage-/.test(block.className)) {
+      highlight([block]);
     }
-    hljs.highlightElement(block);
     const count = text.endsWith('\n') ? text.split('\n').length - 1 : text.split('\n').length;
     const gutter = document.createElement('div');
     gutter.className = 'line-numbers';
@@ -69,21 +72,44 @@ function initWhitespace(): void {
     gutter.style.paddingBottom = cs.paddingBottom;
   });
 
+  // MARKDOWN VIEW
+  const sourcePane = document.getElementById('paste-source');
+  const renderedPane = document.getElementById('paste-rendered');
+  const mdToggle = document.getElementById('md-toggle');
+  const mdSource = sourcePane?.querySelector('code.hljs-target')?.textContent ?? '';
+  // Rendering blocks the page, so very large pastes only get the source view.
+  if (sourcePane && renderedPane && mdToggle && typeof markdownit !== 'undefined' && mdSource.length <= 200000) {
+    const buttons = mdToggle.querySelectorAll<HTMLElement>('[data-md-view]');
+    buttons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const rendered = btn.dataset.mdView === 'rendered';
+        if (rendered && !renderedPane.hasChildNodes()) {
+          renderedPane.append(renderMarkdown(mdSource));
+          // No auto-detection: only blocks that name their language.
+          highlight(Array.from(renderedPane.querySelectorAll<HTMLElement>('pre code[class]')));
+        }
+        sourcePane.classList.toggle('is-hidden', rendered);
+        renderedPane.classList.toggle('is-hidden', !rendered);
+        buttons.forEach(b => {
+          b.classList.toggle('is-active', b === btn);
+          b.setAttribute('aria-pressed', String(b === btn));
+        });
+      });
+    });
+    mdToggle.classList.remove('is-hidden');
+  }
+
   // COPY TO CLIPBOARD
   const copyBtn = document.getElementById('copy-btn');
   if (copyBtn) {
     copyBtn.addEventListener('click', () => {
-      const codeEl = document.querySelector('pre code');
+      if (renderedPane && !renderedPane.classList.contains('is-hidden')) {
+        copyRendered(renderedPane).then(() => showCopied(copyBtn));
+        return;
+      }
+      const codeEl = document.querySelector<HTMLElement>('pre code.hljs-target');
       if (!codeEl) return;
-      navigator.clipboard.writeText((codeEl as HTMLElement).innerText).then(() => {
-        const original = copyBtn.innerHTML;
-        copyBtn.innerHTML = '<span class="icon"><i class="fas fa-check"></i></span><span>Copied!</span>';
-        copyBtn.classList.add('is-success');
-        setTimeout(() => {
-          copyBtn.innerHTML = original;
-          copyBtn.classList.remove('is-success');
-        }, 2000);
-      });
+      navigator.clipboard.writeText(codeEl.innerText).then(() => showCopied(copyBtn));
     });
   }
 
@@ -91,15 +117,7 @@ function initWhitespace(): void {
   const copyLinkBtn = document.getElementById('copy-link-btn');
   if (copyLinkBtn) {
     copyLinkBtn.addEventListener('click', () => {
-      navigator.clipboard.writeText(window.location.href).then(() => {
-        const original = copyLinkBtn.innerHTML;
-        copyLinkBtn.innerHTML = '<span class="icon"><i class="fas fa-check"></i></span><span>Copied!</span>';
-        copyLinkBtn.classList.add('is-success');
-        setTimeout(() => {
-          copyLinkBtn.innerHTML = original;
-          copyLinkBtn.classList.remove('is-success');
-        }, 2000);
-      });
+      navigator.clipboard.writeText(window.location.href).then(() => showCopied(copyLinkBtn));
     });
   }
 
@@ -284,6 +302,138 @@ if (document.readyState === 'loading') {
 }
 
 // HELPERS
+
+function showCopied(btn: HTMLElement): void {
+  // A second click while the message shows would save it as the original label.
+  if (btn.classList.contains('is-success')) return;
+  const original = btn.innerHTML;
+  btn.innerHTML = '<span class="icon"><i class="fas fa-check"></i></span><span>Copied!</span>';
+  btn.classList.add('is-success');
+  setTimeout(() => {
+    btn.innerHTML = original;
+    btn.classList.remove('is-success');
+  }, 2000);
+}
+
+// Some highlighter grammars take minutes on hostile text. A worker keeps the
+// page usable meanwhile, and is stopped when time is up. Blocks not done by then
+// stay plain text.
+const HIGHLIGHT_TIMEOUT = 5000;
+async function highlight(blocks: HTMLElement[]): Promise<void> {
+  if (blocks.length === 0) return;
+  // The library as loaded by the page. A worker cannot check integrity hashes
+  // itself, so fetch does.
+  const scripts = Array.from(document.querySelectorAll<HTMLScriptElement>('script[src*="/highlight.js/"]'));
+  let url = '';
+  try {
+    const sources = await Promise.all(scripts.map(script =>
+      fetch(script.src, { integrity: script.integrity, referrerPolicy: 'no-referrer' }).then(r => r.text())));
+    url = URL.createObjectURL(new Blob([sources.join('\n'), `
+      onmessage = ({ data: { index, text, language } }) => {
+        if (language && !hljs.getLanguage(language)) return;
+        const result = language ? hljs.highlight(text, { language, ignoreIllegals: true }) : hljs.highlightAuto(text);
+        postMessage({ index, html: result.value });
+      };`], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    setTimeout(() => worker.terminate(), HIGHLIGHT_TIMEOUT);
+    worker.onmessage = ({ data }) => { blocks[data.index].innerHTML = data.html; };  // escaped by highlight.js
+    blocks.forEach((block, index) => worker.postMessage({
+      index, text: block.textContent, language: /\blanguage-(\S+)/.exec(block.className)?.[1],
+    }));
+  } catch {
+    // Library or workers unavailable: the text stays readable without colors.
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Formatted text for editors that accept it, plain text for the rest.
+function copyRendered(pane: HTMLElement): Promise<void> {
+  if (typeof ClipboardItem === 'undefined') {
+    return navigator.clipboard.writeText(pane.innerText);
+  }
+  return navigator.clipboard.write([new ClipboardItem({
+    'text/html': new Blob([pane.innerHTML], { type: 'text/html' }),
+    'text/plain': new Blob([pane.innerText], { type: 'text/plain' }),
+  })]);
+}
+
+// MARKDOWN RENDERING
+// Pastes are untrusted. markdown-it escapes raw HTML (html: false), and its
+// output is then rebuilt from this allowlist: anything not listed is dropped,
+// so a renderer bug or a new feature cannot add other elements or attributes.
+const MD_ATTRIBUTES: Record<string, Record<string, RegExp>> = {
+  A: { href: /^/ },  // scheme checked in renderMarkdown
+  CODE: { class: /^language-[\w+#.-]+$/ },
+  OL: { start: /^\d{1,9}$/ },
+  TD: { style: /^text-align:(left|center|right)$/ },
+  TH: { style: /^text-align:(left|center|right)$/ },
+};
+const MD_ELEMENTS = new Set([
+  'A', 'BLOCKQUOTE', 'BR', 'CODE', 'EM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HR', 'LI', 'OL', 'P',
+  'PRE', 'S', 'STRONG', 'TABLE', 'TBODY', 'TD', 'TH', 'THEAD', 'TR', 'UL',
+]);
+
+function renderMarkdown(source: string): DocumentFragment {
+  const md = markdownit!({ html: false, linkify: true });
+  // Only full URLs become links, not file names such as setup.py.
+  md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
+
+  // A parsed document is inert: it loads no images and runs no scripts.
+  const doc = new DOMParser().parseFromString(md.render(source), 'text/html');
+
+  // Images would reveal the reader's IP address to any host the author picks
+  // and send requests to this site, so they become links.
+  doc.querySelectorAll('img').forEach(img => {
+    const label = img.alt || img.getAttribute('src') || 'image';
+    if (img.closest('a')) {
+      img.replaceWith(label);
+      return;
+    }
+    const link = doc.createElement('a');
+    link.setAttribute('href', img.getAttribute('src') ?? '');
+    link.textContent = label;
+    img.replaceWith(link);
+  });
+
+  doc.body.querySelectorAll('*').forEach(el => {
+    if (!MD_ELEMENTS.has(el.tagName)) {
+      el.replaceWith(el.textContent ?? '');
+      return;
+    }
+    Array.from(el.attributes).forEach(attr => {
+      if (!MD_ATTRIBUTES[el.tagName]?.[attr.name]?.test(attr.value)) el.removeAttribute(attr.name);
+    });
+    if (el.tagName === 'A') secureLink(el as HTMLAnchorElement);
+  });
+
+  const fragment = document.createDocumentFragment();
+  fragment.append(...Array.from(doc.body.childNodes));
+  return fragment;
+}
+
+function secureLink(link: HTMLAnchorElement): void {
+  let url: URL | null = null;
+  try {
+    url = new URL(link.getAttribute('href') ?? '', window.location.href);
+  } catch {
+    // Not a URL: handled below.
+  }
+  if (!url || !['http:', 'https:', 'mailto:'].includes(url.protocol)) {
+    link.removeAttribute('href');
+    return;
+  }
+  // Headings have no ids, so a link within the page goes nowhere, and opening
+  // the page a second time would destroy a burn-after-reading paste.
+  if (url.href.split('#')[0] === window.location.href.split('#')[0]) {
+    link.removeAttribute('href');
+    return;
+  }
+  link.href = url.href;  // absolute, so it still works when copied elsewhere
+  link.title = url.href;  // the real target, whatever the link text claims
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer nofollow ugc';
+}
 
 function escapeHtml(str: string): string {
   return str.replace(/[&<>"']/g, c => ({

@@ -5,6 +5,7 @@ A self-hosted pastebin built with Flask. Supports syntax highlighting, file atta
 ## Features
 
 - Syntax highlighting with auto-language detection
+- Markdown pastes can be viewed as source or rendered, and copied either way. Raw HTML is shown as text and images as links
 - [Optional password protection with AES-256-GCM encryption at rest](https://github.com/redeuxx/whitespace/blob/main/app/utils.py#L54)
 - Expiry options: burn after read, 1h, 1d, 1w, or never. Expired pastes and their attachments are deleted automatically
 - File attachments (number of attachments is configurable)

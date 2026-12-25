@@ -100,11 +100,21 @@
 <!-- CODE BLOCK -->
 <div class="code-toolbar">
   <span class="lang-badge">{{ (paste.language or 'plaintext') | lang_display }}</span>
+  {% if paste.language == 'markdown' %}
+  <!-- Shown by main.ts once the renderer has loaded -->
+  <div id="md-toggle" class="buttons has-addons are-small mb-0 is-hidden" role="group" aria-label="View">
+    <button type="button" class="button is-light is-active" data-md-view="source" aria-pressed="true">Source</button>
+    <button type="button" class="button is-light" data-md-view="rendered" aria-pressed="false">Rendered</button>
+  </div>
+  {% endif %}
   <span class="paste-meta" style="font-size:0.75rem;">{{ paste.slug }}</span>
 </div>
-<div class="paste-code-block has-toolbar" style="position:relative;">
+<div id="paste-source" class="paste-code-block has-toolbar" style="position:relative;">
   <pre><code class="hljs-target{% if paste.language %} language-{{ 'bash' if paste.language == 'shell' else paste.language }}{% endif %}">{{ content }}</code></pre>
 </div>
+{% if paste.language == 'markdown' %}
+<div id="paste-rendered" class="content markdown-body is-hidden"></div>
+{% endif %}
 
 <!-- ATTACHMENTS -->
 {% if paste.attachments and not paste.burn_after_read %}
@@ -168,6 +178,9 @@
 {% endblock %}
 
 {% block scripts %}
+{% if paste.language == 'markdown' %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/markdown-it/15.2.1/markdown-it.umd.min.js" integrity="sha512-M7hCzw/hVyc/AQph4NxnyRc3H/j6ye2xqc3hqFFwfkKNQqfFVNGrpNbSyPIp+YO8PhjXXl5R7FqixS2EAaaPrA==" crossorigin="anonymous" referrerpolicy="no-referrer" data-cfasync="false"></script>
+{% endif %}
 {% if paste.language in hljs_extra_sri %}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/{{ paste.language }}.min.js" integrity="{{ hljs_extra_sri[paste.language] }}" crossorigin="anonymous" referrerpolicy="no-referrer" data-cfasync="false"></script>
 {% endif %}
